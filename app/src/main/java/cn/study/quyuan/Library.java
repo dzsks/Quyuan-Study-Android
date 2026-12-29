@@ -11,7 +11,10 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.MonthDay;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -37,6 +40,9 @@ final class Library {
     private static final String BAD_READ = "学校返回的数据无法识别，请稍后刷新或在官方系统查看。";
     private static final Pattern DATE = Pattern.compile(
             "(?<![0-9])(20[0-9]{2})[-/.年]([0-9]{1,2})[-/.月]([0-9]{1,2})(?![0-9])");
+    private static final Pattern SHORT_DATE = Pattern.compile(
+            "^([0-9]{1,2})[-/.月]([0-9]{1,2})日?(?:$|[ （(周星])");
+    private static final ZoneId CAMPUS = ZoneId.of("Asia/Shanghai");
 
     static final class Expired extends Exception {
         Expired() { super("登录已失效，请重新在学校页面登录。"); }
@@ -60,6 +66,26 @@ final class Library {
             this.no = no;
             this.status = status;
         }
+
+        boolean pending() {
+            return "预约成功".equals(status) || "预约开始提醒".equals(status)
+                    || "已预约".equals(status) || "待签到".equals(status);
+        }
+        boolean using() { return "使用中".equals(status); }
+        boolean active() { return pending() || using(); }
+        boolean complete() {
+            return !day.isEmpty() && !id.isEmpty() && !room.isEmpty() && !no.isEmpty() && !status.isEmpty();
+        }
+
+        String missing() {
+            List<String> fields = new ArrayList<>();
+            if (day.isEmpty()) fields.add("使用日期");
+            if (id.isEmpty()) fields.add("预约编号");
+            if (room.isEmpty()) fields.add("自习室");
+            if (no.isEmpty()) fields.add("座号");
+            if (status.isEmpty()) fields.add("预约状态");
+            return String.join("、", fields);
+        }
     }
 
     private static String field(JSONObject object, String... keys) {
@@ -67,27 +93,70 @@ final class Library {
             Object value = object.opt(key);
             if (value instanceof String || value instanceof Number) {
                 String text = value.toString().trim();
-                if (!text.isEmpty() && !"null".equalsIgnoreCase(text)) return text;
+                if (!text.isEmpty() && !"null".equalsIgnoreCase(text) && !"undefined".equalsIgnoreCase(text)
+                        && !"-".equals(text) && !"--".equals(text)) return text;
             }
         }
         return "";
     }
 
-    /** Never infer the reservation date from the date the booking was created. */
-    private static String recordDate(JSONObject record) {
-        for (String key : new String[]{"day", "date", "timeDate", "useDate", "seatDate",
-                "reservationDate", "timeStr", "dateTime", "startTime", "start_time"}) {
-            Matcher match = DATE.matcher(field(record, key));
-            if (match.find()) {
-                try {
-                    return LocalDate.of(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)),
-                            Integer.parseInt(match.group(3))).toString();
-                } catch (DateTimeException invalid) {
-                    return "";
+    private static LocalDate fullDate(String text) {
+        if (text.matches("20[0-9]{6}")) return LocalDate.parse(text, DateTimeFormatter.BASIC_ISO_DATE);
+        if (text.matches("[1-9][0-9]{9}([0-9]{3})?")) {
+            long value = Long.parseLong(text);
+            Instant time = text.length() == 10 ? Instant.ofEpochSecond(value) : Instant.ofEpochMilli(value);
+            return time.atZone(CAMPUS).toLocalDate();
+        }
+        if (text.matches("20[0-9]{2}-[0-9]{2}-[0-9]{2}[T ].*(Z|[+-][0-9]{2}:[0-9]{2})")) {
+            return OffsetDateTime.parse(text.replace(' ', 'T')).atZoneSameInstant(CAMPUS).toLocalDate();
+        }
+        Matcher match = DATE.matcher(text);
+        if (!match.find()) return null;
+        return LocalDate.of(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)),
+                Integer.parseInt(match.group(3)));
+    }
+
+    // Only use dates of occupancy. createTime may be the day before the reservation.
+    private static String recordDate(JSONObject record, LocalDate today) {
+        LocalDate day = null;
+        MonthDay shortDay = null;
+        try {
+            for (String key : new String[]{"day", "useDate", "use_date", "seatDate", "reservationDate",
+                    "beginTime", "begin_time", "startTime", "start_time", "start", "date", "timeDate",
+                    "timeStr", "dateTime", "showTime"}) {
+                String text = field(record, key);
+                if (text.isEmpty()) continue;
+                LocalDate value = fullDate(text);
+                if ("今天".equals(text) || "今日".equals(text)) value = today;
+                if ("明天".equals(text) || "明日".equals(text)) value = today.plusDays(1);
+                if (value != null) {
+                    if (day != null && !day.equals(value)) return "";
+                    day = value;
+                } else {
+                    Matcher m = SHORT_DATE.matcher(text);
+                    if (!m.find()) continue;
+                    MonthDay md = MonthDay.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
+                    if (shortDay != null && !shortDay.equals(md)) return "";
+                    shortDay = md;
                 }
             }
+            if (shortDay != null) {
+                if (day != null && !shortDay.equals(MonthDay.from(day))) return "";
+                if (day == null && shortDay.equals(MonthDay.from(today))) day = today;
+                if (day == null && shortDay.equals(MonthDay.from(today.plusDays(1)))) day = today.plusDays(1);
+            }
+            return day == null ? "" : day.toString();
+        } catch (DateTimeException invalid) {
+            return "";
         }
-        return "";
+    }
+
+    static Record parseRecord(JSONObject row, LocalDate today) {
+        return new Record(field(row, "id", "recordId", "record_id", "reservationId", "reservation_id",
+                "bookId", "book_id", "bookingId", "booking_id"), recordDate(row, today),
+                field(row, "nameMerge", "name_merge", "area_name", "areaName", "roomName", "room_name"),
+                field(row, "name", "no", "seatNo", "seat_no", "seatName", "seat_name"),
+                field(row, "statusName", "status_name", "statusText", "status_text"));
     }
 
     static List<Record> records(String token) throws Exception {
@@ -97,12 +166,11 @@ final class Library {
         JSONArray rows = (page == null ? result : page).optJSONArray("data");
         if (rows == null) throw new Exception(BAD_READ);
         List<Record> records = new ArrayList<>();
+        LocalDate today = LocalDate.now(CAMPUS);
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row == null) throw new Exception(BAD_READ);
-            records.add(new Record(field(row, "id"), recordDate(row),
-                    field(row, "nameMerge", "area_name", "areaName"),
-                    field(row, "name", "no", "seatNo"), field(row, "statusName", "status_name")));
+            records.add(parseRecord(row, today));
         }
         return records;
     }

@@ -298,7 +298,7 @@ public class MainActivity extends Activity {
              new ArrayList<>(room().numbers.keySet()),seat,no->{seat=no;mode=0;persist();render();});
     }
     void about() {
-        info("曲园自习  1.0.0","个人学习工具，非学校官方应用。选择日期和自习室后，查询只读取空位，确认后才会预约。默认使用学校返回的首个开放时段。\n\n自动签到、自动签退需在“我的预约”中按记录开启。原项目将自动签到列为违规操作，请遵守馆规，到馆后按要求签到。\n\n学校登录页使用 HTTPS，图书馆接口使用 HTTP，登录凭据及预约信息在传输中可能被读取。请仅在可信网络使用。\n\n改编自 W1ndys / qfnu-library-book，原作 sakurasep，合并 CunchuanHuang 的座位资料。重写安卓界面、登录和定时功能。\nhttps://github.com/w1ndys/qfnu-library-book\nCC BY-NC 4.0 · 署名，非商业使用\nhttps://creativecommons.org/licenses/by-nc/4.0/");
+        info("曲园自习  1.0.1","个人学习工具，非学校官方应用。选择日期和自习室后，查询只读取空位，确认后才会预约。默认使用学校返回的首个开放时段。\n\n自动签到、自动签退需在“我的预约”中按记录开启。原项目将自动签到列为违规操作，请遵守馆规，到馆后按要求签到。\n\n学校登录页使用 HTTPS，图书馆接口使用 HTTP，登录凭据及预约信息在传输中可能被读取。请仅在可信网络使用。\n\n改编自 W1ndys / qfnu-library-book，原作 sakurasep，合并 CunchuanHuang 的座位资料。重写安卓界面、登录和定时功能。\nhttps://github.com/w1ndys/qfnu-library-book\nCC BY-NC 4.0 · 署名，非商业使用\nhttps://creativecommons.org/licenses/by-nc/4.0/");
     }
     void guard(Runnable act) {if(signed())act.run();else login(act);}
     void account(){
@@ -407,9 +407,11 @@ public class MainActivity extends Activity {
                     .put("id",r.id).put("room",r.room).put("no",r.no);
         }catch(Exception e){throw new IllegalStateException(e);}
     }
-    boolean usable(Library.Record r) {
-        return !r.id.isEmpty() && !r.room.isEmpty() && !r.no.isEmpty() && r.day.compareTo(today().toString())>=0 &&
-                (requiredStatus(true).equals(r.status)||requiredStatus(false).equals(r.status));
+    int recordOrder(Library.Record r,String day) {
+        if(!r.day.isEmpty() && r.day.compareTo(day)<0) return 3;
+        if(!r.active()) return r.status.isEmpty()?2:3;
+        if(!r.complete()) return 2;
+        return r.day.equals(day)?0:1;
     }
     void mine() {
         banner("曲阜师范大学图书馆","我的预约");
@@ -425,24 +427,29 @@ public class MainActivity extends Activity {
         if(records.isEmpty()){line(body,"学校暂未返回预约记录。",14,MUTED,false,18);return;}
         line(body,"请在要操作的预约下点击按钮。签到仅限当天。",13,MUTED,false,12);
         List<Library.Record> copy=new ArrayList<>(records);
-        copy.sort(Comparator.comparingInt(x->usable(x)?0:1));
+        String currentDay=today().toString();
+        copy.sort(Comparator.comparingInt(x->recordOrder(x,currentDay)));
         int i=0;
         for(Library.Record r:copy){
-            if(!usable(r) && i++>=10)break;
+            int order=recordOrder(r,currentDay);
+            if(order==3 && i++>=10)break;
             LinearLayout p=card(body,14);
             line(p,(r.day.isEmpty()?"日期待核对":r.day)+"    "+r.status,14,GREEN,true,0);
             line(p,(r.room.isEmpty()?"房间待核对":r.room)+(r.no.isEmpty()?"":"  ·  "+r.no+" 号"),17,INK,true,8);
-            if(!usable(r)) {
-                if(r.day.isEmpty()||r.id.isEmpty()||r.no.isEmpty()||r.room.isEmpty()) line(p,"记录不完整，请到学校系统核对。",13,MUTED,false,8);
+            if(order==3) continue;
+            if(!r.complete()) {
+                line(p,"无法确认"+r.missing()+"。请刷新预约记录，仍有缺项时请到学校系统核对。",13,ORANGE,false,8);
                 continue;
             }
-            boolean in=requiredStatus(true).equals(r.status);
+            boolean in=r.pending();
             line(p,"预约编号  "+r.id,13,MUTED,false,5);
-            if(today().toString().equals(r.day)){
+            if(currentDay.equals(r.day)){
                 String label=in?"签到":"签退";
                 add(p,btn("手动"+label+"  ·  "+r.no+" 号",true,()->confirm("确认给 "+r.no+" 号"+label+"？",
                     "日期　"+r.day+"\n房间　"+r.room+"\n座号　"+r.no+" 号\n预约编号　"+r.id+"\n\n"+
                     (in?"请确认本人已到馆。原项目按账号签到，复核后只有这条预约符合条件时才会提交。":"签退会释放座位，确认已离开后再操作。"),"确认"+label,()->submit(actionPlan(r,in)))),FULL,WRAP,12,0);
+            } else if(in) {
+                line(p,"到预约当天才可手动签到。",13,MUTED,false,8);
             }
             if(in) toggle(p,r,true);
             toggle(p,r,false);

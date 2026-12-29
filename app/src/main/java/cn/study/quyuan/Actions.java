@@ -65,13 +65,11 @@ final class Actions {
         return matched;
     }
 
-    static String requiredStatus(boolean checkIn) {return checkIn ? "预约成功" : "使用中";}
-
     static boolean same(Library.Record r,JSONObject p,boolean in) {
-        return !r.id.isEmpty() && !r.room.isEmpty() && !r.no.isEmpty() &&
+        return r.complete() &&
                 r.day.equals(p.optString("day")) && r.id.equals(p.optString("id")) &&
                 r.no.equals(p.optString("no")) && r.room.equals(p.optString("room")) &&
-                requiredStatus(in).equals(r.status);
+                (in ? r.pending() : r.using());
     }
 
     private static final Object ACTION_LOCK = new Object();
@@ -112,10 +110,9 @@ final class Actions {
         int found=0, eligible=0;
         for(Library.Record r:Library.records(token)) {
             if(same(r,p,in)) found++;
-            if(in && (r.day.equals(day)||r.day.isEmpty()) &&
-                    (r.status.equals(requiredStatus(true))||r.status.equals(requiredStatus(false)))) eligible++;
+            if(in && (r.day.equals(day)||r.day.isEmpty()) && (r.active() || r.status.isEmpty())) eligible++;
         }
-        if(found!=1) throw new Exception("未找到唯一匹配且状态为“"+requiredStatus(in)+"”的预约，未提交。");
+        if(found!=1) throw new Exception("没有找到唯一匹配、可"+(in?"签到":"签退")+"的预约，未提交。请刷新后核对。");
         if(in && eligible!=1) throw new Exception("当天有多条可能生效的预约。原项目按账号签到，无法确定目标，请到学校系统核对。");
         Plans.requireActive(c,p);
         if(!today().toString().equals(day) || !token.equals(Session.get(c))) throw new Exception("日期或账号已变化。");
