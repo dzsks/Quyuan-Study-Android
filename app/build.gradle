@@ -1,0 +1,20 @@
+apply plugin: 'com.android.application'
+android {
+    namespace 'cn.study.quyuan'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'cn.study.quyuan'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.dev' }
+        release { minifyEnabled false }
+    }
+}

@@ -1,0 +1,4 @@
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false"/>
+  <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">libyy.qfnu.edu.cn</domain></domain-config>
+</network-security-config>

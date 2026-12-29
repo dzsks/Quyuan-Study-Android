@@ -1,0 +1,29 @@
+# Android Studio and Gradle
+.gradle/
+.idea/
+**/build/
+local.properties
+*.iml
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.idsig
+
+# Local data and signing material
+*.jks
+*.keystore
+*.p12
+*.pem
+*.pass
+keystore.properties
+signing.properties
+.env
+.env.*
+config.local.yml
+*.log
+__pycache__/
+.venv/
+.DS_Store
+Thumbs.db

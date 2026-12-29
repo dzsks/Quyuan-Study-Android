@@ -1,0 +1,130 @@
+package cn.study.quyuan;
+
+import android.content.Context;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.time.*;
+import java.util.*;
+
+final class Actions {
+    static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    static LocalDate today() {return LocalDate.now(ZONE);}
+
+    static final class Room {
+        final String area, building, name;
+        final Map<String,String> numbers = new LinkedHashMap<>();
+        final Set<String> power = new HashSet<>();
+        Room(JSONObject r) throws Exception {
+            area = r.getString("area");
+            building = r.getString("building");
+            name = r.getString("room");
+            JSONArray seats = r.getJSONArray("seats");
+            for(int i=0; i<seats.length(); i++) {
+                JSONObject s=seats.getJSONObject(i);
+                String no=s.getString("no");
+                numbers.put(no,s.getString("id"));
+                if(s.getBoolean("power")) power.add(no);
+            }
+        }
+        String title() {return building+" · "+name;}
+    }
+
+    private static List<Room> rooms;
+    static synchronized List<Room> rooms(Context c) {
+        if(rooms!=null) return rooms;
+        List<Room> built=new ArrayList<>();
+        try(InputStream in=c.getAssets().open("rooms.json")) {
+            byte[] buf=new byte[8192];
+            ByteArrayOutputStream b=new ByteArrayOutputStream();
+            int n;
+            while((n=in.read(buf))!=-1) b.write(buf,0,n);
+            JSONArray items = new JSONArray(b.toString("UTF-8"));
+            for(int i=0;i<items.length();i++) built.add(new Room(items.getJSONObject(i)));
+        } catch(Exception error) {throw new IllegalStateException("自习室目录损坏，请重新安装。");}
+        rooms=Collections.unmodifiableList(built);
+        return rooms;
+    }
+
+    static String normalize(String no) {
+        if(no.matches("[0-9]{1,3}")) return String.format(Locale.US,"%03d",Integer.parseInt(no));
+        return no;
+    }
+
+    static List<Library.Seat> filter(Room r,List<Library.Seat> free,String mode,String wanted) {
+        List<Library.Seat> matched=new ArrayList<>();
+        for(Library.Seat s:free) {
+            String no=normalize(s.no);
+            if("one".equals(mode) && (!no.equals(wanted) || (r.numbers.containsKey(no) &&
+                    !s.id.equals(r.numbers.get(no))))) continue;
+            if("power".equals(mode) && !(r.power.contains(no) && s.id.equals(r.numbers.get(no)))) continue;
+            if("one".equals(mode) || "power".equals(mode) || "any".equals(mode)) matched.add(s);
+        }
+        return matched;
+    }
+
+    static String requiredStatus(boolean checkIn) {return checkIn ? "预约成功" : "使用中";}
+
+    static boolean same(Library.Record r,JSONObject p,boolean in) {
+        return !r.id.isEmpty() && !r.room.isEmpty() && !r.no.isEmpty() &&
+                r.day.equals(p.optString("day")) && r.id.equals(p.optString("id")) &&
+                r.no.equals(p.optString("no")) && r.room.equals(p.optString("room")) &&
+                requiredStatus(in).equals(r.status);
+    }
+
+    private static final Object ACTION_LOCK = new Object();
+    static String execute(Context c, JSONObject p) throws Exception {
+        synchronized (ACTION_LOCK) { return submit(c,p); }
+    }
+
+    private static String submit(Context c, JSONObject p) throws Exception {
+        String token=Session.get(c);
+        Plans.requireActive(c,p);
+        String kind=p.getString("kind");
+        String day=p.getString("day");
+        if("book".equals(kind)) {
+            if(!today().toString().equals(day) && !today().plusDays(1).toString().equals(day))
+                throw new Exception("预约日期已变化，请重新选择。");
+            Room r=null;
+            for(Room item:rooms(c)) if(item.area.equals(p.optString("area"))) r=item;
+            if(r==null) throw new Exception("未找到目标房间。");
+            List<Library.Seat> free=Library.seats(token,r.area,day);
+            List<Library.Seat> options;
+            if(p.has("seatId")) {
+                options=new ArrayList<>();
+                for(Library.Seat s:free) if(normalize(s.no).equals(p.optString("no"))
+                        && s.id.equals(p.optString("seatId")) && s.segment.equals(p.optString("segment"))) options.add(s);
+            } else options=filter(r,free,p.optString("mode"),p.optString("no"));
+            if(options.isEmpty()) throw new Exception("没有符合条件的空位，未提交预约。");
+            if("one".equals(p.optString("mode")) && options.size()!=1)
+                throw new Exception("座号有重复，已停止预约。");
+            Library.Seat chosen=options.get(new Random().nextInt(options.size()));
+            Plans.requireActive(c,p);
+            if(!token.equals(Session.get(c))) throw new Exception("账号已变化，请重新查询。");
+            if(LocalDate.parse(day).isBefore(today())) throw new Exception("预约已跨日，未提交。");
+            return Library.book(token,chosen)+" · "+normalize(chosen.no)+" 号";
+        }
+        if(!"in".equals(kind) && !"out".equals(kind)) throw new Exception("未知操作");
+        boolean in="in".equals(kind);
+        if(!today().toString().equals(day)) throw new Exception("只能操作当天的预约。");
+        int found=0, eligible=0;
+        for(Library.Record r:Library.records(token)) {
+            if(same(r,p,in)) found++;
+            if(in && (r.day.equals(day)||r.day.isEmpty()) &&
+                    (r.status.equals(requiredStatus(true))||r.status.equals(requiredStatus(false)))) eligible++;
+        }
+        if(found!=1) throw new Exception("未找到唯一匹配且状态为“"+requiredStatus(in)+"”的预约，未提交。");
+        if(in && eligible!=1) throw new Exception("当天有多条可能生效的预约。原项目按账号签到，无法确定目标，请到学校系统核对。");
+        Plans.requireActive(c,p);
+        if(!today().toString().equals(day) || !token.equals(Session.get(c))) throw new Exception("日期或账号已变化。");
+        String result=in?Library.checkIn(token):Library.checkOut(token,p.getString("id"));
+        if(!p.has("key")) {
+            for(JSONObject scheduled:Plans.pending(c))
+                if(kind.equals(scheduled.optString("kind")) && p.getString("id").equals(scheduled.optString("id")) &&
+                        day.equals(scheduled.optString("day"))) Plans.cancel(c,scheduled.optString("key"));
+        }
+        return result;
+    }
+}
