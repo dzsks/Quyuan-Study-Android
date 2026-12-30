@@ -1,10 +1,11 @@
 """Build the Android offline catalogue from W1ndys/qfnu-library-book (CC BY-NC 4.0).
 
-Changes: merge v3.1 seat maps and the main room list, retain only local seat
-identifiers and the west library outlet preference, omit all historic statuses.
+Changes: merge v3.1 seat maps and the main room list, retain seat identifiers,
+centres and the west library outlet preference, omit all historic statuses.
 """
 import ast
 import json
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 
@@ -28,6 +29,13 @@ def literal(path, name):
     raise ValueError(f"Missing {name} in {path}")
 
 
+def centre(start, size):
+    """Convert an upstream seat rectangle to its centre in map percentages."""
+    value = Decimal(start) + Decimal(size) / 2
+    assert 0 <= value <= 100
+    return float(value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
+
+
 def build():
     rooms = literal(SOURCE / "py/get_info.py", "classroom_id_mapping")
     names = {area: name for name, area in rooms.items()}
@@ -49,7 +57,10 @@ def build():
             ids.add(key)
             if area in OUTLET_AREAS:
                 outlet_ids.add(key)
-            seats.append({"no": no, "id": key, "power": area in OUTLET_AREAS and key not in excluded})
+            seats.append({"no": no, "id": key, "power": area in OUTLET_AREAS and key not in excluded,
+                          "x": centre(row["point_x"], row["width"]),
+                          "y": centre(row["point_y"], row["height"])})
+        assert len({(s["x"], s["y"]) for s in seats}) == len(seats)
         maps[area] = seats
     assert len(maps) == 15 and len(ids) == 1872
     assert set(names) == set(ORDER) and len(names) == len(ORDER) == 19

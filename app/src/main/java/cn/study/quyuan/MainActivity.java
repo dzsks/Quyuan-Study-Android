@@ -35,14 +35,18 @@ public class MainActivity extends Activity {
     private ScrollView scroll;
     private List<Library.Record> records;
     private Runnable afterLogin;
-    private boolean busy;
+    private boolean busy, foreground, expiryShown;
+    private Dialog seatDialog;
+    private final Set<Dialog> choices=new HashSet<>();
     private AlertDialog wait;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private String lastPlans="";
     private final Runnable tick=new Runnable(){
         public void run() {
             if(!busy) {
+                showExpired();
                 if(!today().equals(base)){
+                    if (seatDialog != null) seatDialog.dismiss();
                     base=today();
                     render();
                 } else if(page==2 && !summary().equals(lastPlans)) render();
@@ -60,7 +64,10 @@ public class MainActivity extends Activity {
         mode=prefs.getInt("mode",1);
         seat=prefs.getString("seat","001");
         offset=prefs.getInt("day",1);
-        if(state!=null) page=state.getInt("page",0);
+        if(state!=null) {
+            page=state.getInt("page",0);
+            expiryShown=state.getBoolean("expiryShown",false);
+        }
         if(!room().numbers.containsKey(seat)) seat="001";
         if(mode==1 && room().power.isEmpty()) mode=2;
         if(mode==0 && room().numbers.isEmpty()) mode=2;
@@ -69,16 +76,31 @@ public class MainActivity extends Activity {
     @Override public void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putInt("page",page);
+        out.putBoolean("expiryShown",expiryShown);
     }
     @Override protected void onResume() {
         super.onResume();
+        foreground=true;
         Plans.restore(this);
         if(page==2) render();
         handler.post(tick);
+        if (!busy && Session.shouldCheck(this)) {
+            Context app=getApplicationContext();
+            String revision=Session.revision(app);
+            new Thread(()->{
+                try { Library.checkSession(Session.get(app)); }
+                catch (Library.Expired e) {
+                    Session.expire(app,revision);
+                    runOnUiThread(this::showExpired);
+                } catch (Exception unavailable) { /* Network errors do not invalidate a login. */ }
+            }).start();
+        }
     }
-    @Override protected void onPause() {handler.removeCallbacks(tick);super.onPause();}
+    @Override protected void onPause() {foreground=false;handler.removeCallbacks(tick);super.onPause();}
     @Override protected void onDestroy() {
         if(wait!=null) wait.dismiss();
+        if(seatDialog!=null) seatDialog.dismiss();
+        dismissChoices();
         super.onDestroy();
     }
     @Override public void onBackPressed() {if(page!=0) go(0);else super.onBackPressed();}
@@ -128,7 +150,15 @@ public class MainActivity extends Activity {
     void rule(LinearLayout p,int top){View v=new View(this);v.setBackgroundColor(LINE);add(p,v,FULL,1,top,0);}
     void info(String title,String s) {new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("知道了",null).show();}
     void confirm(String title,String s,String ok,Runnable run) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton(ok,(d,b)->run.run()).setNegativeButton("取消",null).show();
+        track(new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton(ok,(d,b)->run.run()).setNegativeButton("取消",null).show());
+    }
+    void track(Dialog d) {
+        choices.add(d);
+        d.setOnDismissListener(ignored->choices.remove(d));
+    }
+    void dismissChoices() {
+        for(Dialog d:new ArrayList<>(choices))d.dismiss();
+        choices.clear();
     }
     void toast(String s) {Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     void go(int p) {page=p;if(page==1 && signed()) refresh(null);else render();}
@@ -141,9 +171,15 @@ public class MainActivity extends Activity {
         logo.setImageResource(R.drawable.mark);
         gap(top,9);
         add(top,text("曲园自习",19,INK,true),0,WRAP,0,1);
-        TextView account=text(signed()?"账号管理":"学校登录",14,GREEN,true);
+        TextView account=text(Session.stored(this)?"账号管理":"学校登录",14,GREEN,true);
         account.setPadding(dp(10),0,dp(10),0);
-        add(top,account,WRAP,48,0,0); hit(account,0,14,0,()->{if(signed()) account();else login(null);});
+        add(top,account,WRAP,48,0,0); hit(account,0,14,0,()->{if(Session.stored(this)) account();else login(null);});
+        if(Session.expired(this)) {
+            TextView warning=add(root,text("学校登录已失效，点此重新登录  ›",14,ORANGE,true),FULL,WRAP,0,0);
+            warning.setPadding(dp(20),dp(12),dp(20),dp(12));
+            warning.setMinHeight(dp(48));
+            hit(warning,0xffffefd9,0,0,()->login(null));
+        }
         scroll=add(root,new ScrollView(this),FULL,0,0,1);
         scroll.setVerticalScrollBarEnabled(false);
         body=col(); body.setPadding(dp(20),dp(5),dp(20),dp(22));
@@ -226,6 +262,8 @@ public class MainActivity extends Activity {
         line(desc,room().building,13,MUTED,false,0);
         line(desc,room().name,17,INK,true,4);
         add(place,text("更换  ›",14,GREEN,true),WRAP,WRAP,0,0);
+        add(body,btn(room().positions.isEmpty()?"在线查看座位分布图":"座位分布图  ·  "+room().positions.size()+" 座",
+                false,this::openMap),FULL,WRAP,9,0);
         headline("选座方式");
         LinearLayout modes=add(body,row(),FULL,WRAP,10,0);
         for(int i=0;i<3;i++){
@@ -291,46 +329,114 @@ public class MainActivity extends Activity {
         add(p,g,FULL,Math.min(412,Math.max(128,getResources().getConfiguration().screenHeightDp-255)),0,0);
         AlertDialog d=new AlertDialog.Builder(this).setTitle(title).setView(p).setNegativeButton("返回",null).create();
         g.setOnItemClickListener((par,v,i,id)->{d.dismiss();action.accept(options.get(i));});
-        d.show();if(options.contains(focus))g.setSelection(options.indexOf(focus));
+        showSeats(d);if(options.contains(focus))g.setSelection(options.indexOf(focus));
+    }
+    void showSeats(Dialog dialog) {
+        seatDialog=dialog;
+        dialog.setOnDismissListener(d->{if(seatDialog==dialog)seatDialog=null;});
+        dialog.show();
+    }
+    void chooseSeat(String no) {
+        seat=no;mode=0;persist();render();
+    }
+    void openMap() {
+        if(room().positions.isEmpty()){guard(()->loadMap("any"));return;}
+        SeatMap.show(this,room(),day(),room().positions,mode==0?seat:"",null,
+                this::chooseSeat,this::pickSeat,()->guard(()->loadMap("any")));
+    }
+    void loadMap(String strategy) {
+        Room r=room();String date=day();
+        network("查询自习室空位…",()->Library.seatRows(Session.get(this),r.area,date),
+                rows->liveMap(r,date,rows,strategy));
+    }
+    void liveMap(Room r,String date,List<Library.Seat> rows,String strategy) {
+        if(r!=room() || !date.equals(day()) || !today().equals(base) || !signed()){
+            info("请重新查询","日期、房间或登录状态有变化。");return;
+        }
+        Map<String,Library.Seat> options=new TreeMap<>();
+        for(Library.Seat s:filter(r,Library.freeSeats(rows),strategy,"")) {
+            if(options.put(normalize(s.no),s)!=null){info("座号有重复","请到学校系统核对。");return;}
+        }
+        List<SeatMapView.Spot> points=SeatMap.layout(r,rows,options);
+        String label=("power".equals(strategy)?"插座参考位 · ":"")+options.size()+" 个可选";
+        Consumer<String> select=no->{
+            if(r!=room() || !date.equals(day()) || !today().equals(base) || !signed()){
+                info("请重新查询","日期、房间或登录状态有变化。");return;
+            }
+            Library.Seat choice=options.get(no);
+            if(choice!=null)bookNow(choice,date);
+        };
+        Runnable numbers=()->{
+            if(options.isEmpty()){info("暂无匹配空位",date+"\n"+r.title());return;}
+            grid("实时空位",date+" · "+r.name+(points.isEmpty()?"\n暂无完整位置数据，按座号选择。":""),
+                    new ArrayList<>(options.keySet()),"",select);
+        };
+        if(points.isEmpty()){numbers.run();return;}
+        SeatMap.show(this,r,date,points,mode==0 && options.containsKey(seat)?seat:"",label,
+                select,numbers,()->loadMap(strategy));
     }
     void pickSeat() {
         grid("选择座号",room().name+" · 离线座位表，空闲情况需查询"+(room().power.isEmpty()?"":"。浅绿为插座参考位"),
-             new ArrayList<>(room().numbers.keySet()),seat,no->{seat=no;mode=0;persist();render();});
+             new ArrayList<>(room().numbers.keySet()),seat,this::chooseSeat);
     }
     void about() {
         info("曲园自习  1.0.1","个人学习工具，非学校官方应用。选择日期和自习室后，查询只读取空位，确认后才会预约。默认使用学校返回的首个开放时段。\n\n自动签到、自动签退需在“我的预约”中按记录开启。原项目将自动签到列为违规操作，请遵守馆规，到馆后按要求签到。\n\n学校登录页使用 HTTPS，图书馆接口使用 HTTP，登录凭据及预约信息在传输中可能被读取。请仅在可信网络使用。\n\n改编自 W1ndys / qfnu-library-book，原作 sakurasep，合并 CunchuanHuang 的座位资料。重写安卓界面、登录和定时功能。\nhttps://github.com/w1ndys/qfnu-library-book\nCC BY-NC 4.0 · 署名，非商业使用\nhttps://creativecommons.org/licenses/by-nc/4.0/");
     }
     void guard(Runnable act) {if(signed())act.run();else login(act);}
     void account(){
-        new AlertDialog.Builder(this).setTitle("账号管理").setMessage("本机已保存加密登录凭据。学校可能随时让登录失效。退出会清空本机定时任务和执行记录，不影响学校已有预约。")
-                .setPositiveButton("退出登录",(d,b)->{Session.clear(this);records=null;render();})
-                .setNeutralButton("使用说明",(d,b)->about()).setNegativeButton("返回",null).show();
+        String status=Session.expired(this)?"学校登录已失效。":"本机已保存加密登录凭据。";
+        status+=Session.remember(this)?"已允许保留学校认证会话。":"未保留学校认证会话。";
+        new AlertDialog.Builder(this).setTitle("账号管理").setMessage(status+"\n\n退出会清除本机登录信息、定时任务和执行记录，不影响学校已有预约。")
+                .setPositiveButton("重新登录",(d,b)->login(null))
+                .setNeutralButton("退出登录",(d,b)->{
+                    Session.clear(this);LoginActivity.forgetLogin();records=null;expiryShown=false;render();
+                }).setNegativeButton("返回",null).show();
     }
     void login(Runnable next) {
         String msg="请在学校统一认证页自行登录并完成验证。应用不保存学号或密码。为执行定时任务，登录凭据会加密保存在本机，退出即清除。\n\n登录页使用 HTTPS。图书馆使用 HTTP，登录凭据和预约数据可能被同一网络中的人读取。请仅在可信网络继续。";
-        if(signed()) msg+="\n\n重新登录会清除本机已有任务和历史，请重新设置。";
-        confirm("学校登录",msg,"前往登录",()->{
-            if(signed()){Session.clear(this);records=null;render();}
+        if(Session.stored(this)) msg+="\n\n重新登录成功后会清除本机已有任务和历史，请重新设置。取消登录会保留原有任务。";
+        LinearLayout content=col();
+        content.setPadding(dp(22),dp(10),dp(22),dp(8));
+        line(content,msg,14,INK,false,0);
+        CheckBox remember=add(content,new CheckBox(this),FULL,WRAP,12,0);
+        remember.setText("在这台手机上记住学校登录状态");
+        remember.setChecked(Session.remember(this));
+        line(content,"仅限个人手机。学校会话有效时可减少重复输入，换账号请取消勾选。",13,MUTED,false,2);
+        ScrollView view=new ScrollView(this);view.addView(content);
+        new AlertDialog.Builder(this).setTitle("学校登录").setView(view).setNegativeButton("取消",null)
+                .setPositiveButton("前往登录",(d,b)->{
             afterLogin=next;
-            startActivityForResult(new Intent(this,LoginActivity.class),10);
-        });
+            startActivityForResult(new Intent(this,LoginActivity.class).putExtra("remember",remember.isChecked()),10);
+        }).show();
     }
     @Override protected void onActivityResult(int req,int result,Intent data) {
         super.onActivityResult(req,result,data);
         if(req!=10)return;
-        Runnable next=afterLogin;afterLogin=null;render();
+        Runnable next=afterLogin;afterLogin=null;
+        if(result==RESULT_OK){records=null;expiryShown=false;}
+        render();
         if(result==RESULT_OK && signed()){
             if(next!=null)next.run();else if(page==1)refresh(null);else toast("登录成功");
         }
     }
+    void showExpired() {
+        if(!foreground || busy || expiryShown || isFinishing() || isDestroyed() || !Session.expired(this))return;
+        expiryShown=true;
+        records=null;
+        dismissChoices();
+        if(seatDialog!=null)seatDialog.dismiss();
+        render();
+        confirm("学校登录已失效","请重新登录并核对预约。定时任务需要有效登录，已尝试的操作不会自动重发。","重新登录",()->login(null));
+    }
     void problem(Exception e) {
         if(e instanceof Library.Expired){
-            confirm("需要重新登录","学校登录已失效。请登录后先核对原有预约，刚才的操作不会自动重发。","重新登录",()->login(null));
+            showExpired();
         }else info("操作未完成",e.getMessage()==null?"请检查网络，并在学校系统核对预约结果。":e.getMessage());
     }
     <T> void network(String name,Callable<T> work, Consumer<T> done) {
         if(busy)return;
         busy=true;
+        String revision=Session.revision(this);
         LinearLayout progress=row();
         progress.setPadding(dp(24),dp(27),dp(24),dp(27));
         add(progress,new ProgressBar(this),30,30,0,0);gap(progress,16);
@@ -339,14 +445,26 @@ public class MainActivity extends Activity {
         new Thread(()->{
             try{
                 T result=work.call();
-                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){wait.dismiss();busy=false;done.accept(result);}});
+                runOnUiThread(()->{
+                    if(isFinishing() || isDestroyed())return;
+                    wait.dismiss();busy=false;
+                    if(!revision.equals(Session.revision(this))){render();return;}
+                    done.accept(result);
+                });
             }catch(Exception e){
-                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){wait.dismiss();busy=false;problem(e);}});
+                if(e instanceof Library.Expired)Session.expire(this,revision);
+                runOnUiThread(()->{
+                    if(isFinishing() || isDestroyed())return;
+                    wait.dismiss();busy=false;
+                    if(!revision.equals(Session.revision(this))){render();return;}
+                    problem(e);
+                });
             }
         }).start();
     }
     JSONObject plan(String kind,String title,String date) {
-        try{return new JSONObject().put("kind",kind).put("title",title).put("day",date);}
+        try{return new JSONObject().put("kind",kind).put("title",title).put("day",date)
+                .put("revision",Session.revision(this));}
         catch(Exception unexpected){throw new IllegalStateException(unexpected);}
     }
     JSONObject bookPlan(String date,String strategy,String no) {
@@ -359,27 +477,22 @@ public class MainActivity extends Activity {
         JSONObject p=bookPlan(day(),new String[]{"one","power","any"}[mode],seat);
         LocalDate now=today();
         if(offset==1) {
-            new AlertDialog.Builder(this).setTitle("哪天提交预约？").setMessage("目标为 "+day()+" 的座位，提交时间按北京时间计算。")
+            track(new AlertDialog.Builder(this).setTitle("哪天提交预约？").setMessage("目标为 "+day()+" 的座位，提交时间按北京时间计算。")
                 .setPositiveButton("今天提交",(d,b)->pickTime(p,now,19,20))
-                .setNeutralButton("明天提交",(d,b)->pickTime(p,now.plusDays(1),7,30)).setNegativeButton("返回",null).show();
+                .setNeutralButton("明天提交",(d,b)->pickTime(p,now.plusDays(1),7,30)).setNegativeButton("返回",null).show());
         } else pickTime(p,now,7,30);
     }
     void query() {
         final Room r=room();final String date=day();
         String method=new String[]{"one","power","any"}[mode];final String wanted=seat;
-        network("查询学校实时空位…",()->filter(r,Library.seats(Session.get(this),r.area,date),method,wanted), free->{
+        network("查询学校实时空位…",()->Library.seatRows(Session.get(this),r.area,date), rows->{
+            List<Library.Seat> free=filter(r,Library.freeSeats(rows),method,wanted);
             if(free.isEmpty()){info("暂无匹配空位",date+"\n"+r.title()+"\n请换个日期、房间或选座方式。");return;}
             if(free.size()==1 || mode==0) {if(free.size()>1){info("座号有重复","请到学校系统核对。");return;}bookNow(free.get(0),date);return;}
-            new AlertDialog.Builder(this).setTitle("有 "+free.size()+" 个匹配空位").setMessage(date+"\n"+r.title()+"\n可随机挑选一个，也可手动选择座号。")
+            track(new AlertDialog.Builder(this).setTitle("有 "+free.size()+" 个匹配空位").setMessage(date+"\n"+r.title()+"\n可随机挑选一个，也可手动选择座号。")
                 .setPositiveButton("随机挑一个",(d,b)->bookNow(free.get(new Random().nextInt(free.size())),date))
-                .setNeutralButton("自己选",(d,b)->{
-                    List<String> numbers=new ArrayList<>();
-                    for(Library.Seat x:free)numbers.add(normalize(x.no));
-                    Collections.sort(numbers);
-                    grid("实时空位",date+" · "+r.name,numbers,"",no->{
-                        for(Library.Seat x:free)if(no.equals(normalize(x.no))){bookNow(x,date);break;}
-                    });
-                }).setNegativeButton("返回",null).show();
+                .setNeutralButton("看图选座",(d,b)->liveMap(r,date,rows,method))
+                .setNegativeButton("返回",null).show());
         });
     }
     void bookNow(Library.Seat s,String date) {
@@ -502,7 +615,7 @@ public class MainActivity extends Activity {
                 }catch(Exception e){problem(e);}
             });
         },initial.getHour(),initial.getMinute(),true);
-        picker.setTitle(date+"  北京时间");picker.show();
+        picker.setTitle(date+"  北京时间");picker.show();track(picker);
         picker.getButton(DialogInterface.BUTTON_POSITIVE).setText("确定");
         picker.getButton(DialogInterface.BUTTON_NEGATIVE).setText("取消");
     }
@@ -531,6 +644,14 @@ public class MainActivity extends Activity {
             }
         }
         line(body,"自动签到和签退默认关闭，需在具体预约下设置。登录失效或执行延迟超过 90 秒会停止，请核对结果并遵守到馆要求。",13,MUTED,false,14);
+        if(!Plans.notifications(this)) {
+            line(body,"通知已关闭，后台发现登录过期时，手机无法提醒你。",13,ORANGE,false,10);
+            add(body,btn("打开通知设置",false,()->{
+                try{startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+                catch(Exception e){info("请手动开启","请在手机设置中允许曲园自习发送通知。");}
+            }),FULL,WRAP,10,0);
+        }
         if(!Plans.exact(this) && Build.VERSION.SDK_INT>=31) {
             add(body,btn("允许精确闹钟",false,()->{
                 try{startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}

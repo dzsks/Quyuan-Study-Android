@@ -50,10 +50,15 @@ final class Library {
 
     static final class Seat {
         final String id, no, segment;
-        Seat(String id, String no, String segment) {
+        final boolean available;
+        final float x, y;
+        Seat(String id, String no, String segment, boolean available, float x, float y) {
             this.id = id;
             this.no = no;
             this.segment = segment;
+            this.available = available;
+            this.x = x;
+            this.y = y;
         }
     }
 
@@ -159,6 +164,11 @@ final class Library {
                 field(row, "statusName", "status_name", "statusText", "status_text"));
     }
 
+    // Read only a single page entry. Do not keep the response or repeat a failed write.
+    static void checkSession(String token) throws Exception {
+        post(token, "Member/seat", new JSONObject().put("page", 1).put("limit", 1), false);
+    }
+
     static List<Record> records(String token) throws Exception {
         JSONObject result = post(token, "Member/seat",
                 new JSONObject().put("page", 1).put("limit", 100), false);
@@ -192,6 +202,24 @@ final class Library {
     }
 
     static List<Seat> seats(String token, String area, String day) throws Exception {
+        return freeSeats(seatRows(token, area, day));
+    }
+
+    static List<Seat> freeSeats(List<Seat> rows) {
+        List<Seat> free = new ArrayList<>();
+        for (Seat s : rows) if (s.available) free.add(s);
+        return free;
+    }
+
+    private static float center(JSONObject row, String point, String size) {
+        double start = row.optDouble(point, Double.NaN);
+        double length = row.optDouble(size, 0);
+        double value = start + length / 2;
+        return start >= 0 && length >= 0 && value <= 100 ? (float) value : Float.NaN;
+    }
+
+    // Keep non-free seats for the map only. All booking paths use the filtered list.
+    static List<Seat> seatRows(String token, String area, String day) throws Exception {
         if (area == null || !area.matches("[0-9]{1,8}") || day == null || day.isEmpty()) {
             throw new Exception("请先选择自习室和日期。");
         }
@@ -215,11 +243,12 @@ final class Library {
             if (!room.isEmpty() && !area.equals(room)) continue;
             String status = field(row, "status_name", "statusName");
             if (!status.isEmpty()) hasStatus = true;
-            if (!"空闲".equals(status)) continue;
             String id = field(row, "id");
             String no = field(row, "no", "name");
-            if (!id.isEmpty() && !no.isEmpty() && used.add(id)) {
-                seats.add(new Seat(id, no, field(time, "id")));
+            if (!id.isEmpty() && !no.isEmpty()) {
+                if (!used.add(id)) throw new Exception("学校返回了重复的座位编号，请刷新后再选。");
+                seats.add(new Seat(id, no, field(time, "id"), "空闲".equals(status),
+                        center(row, "point_x", "width"), center(row, "point_y", "height")));
             }
         }
         if (!hasStatus && rows.length() > 0) throw new Exception(BAD_READ);
@@ -294,6 +323,17 @@ final class Library {
         return fallback;
     }
 
+    static boolean loginExpired(String code, String message) {
+        if ("10001".equals(code)) return false;  // Extra verification is a separate state.
+        if ("401".equals(code)) return true;
+        String msg = message.toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", "").replace("登陆","登录");
+        if (msg.contains("验证") || msg.contains("核验") || msg.contains("人脸识别")) return false;
+        return msg.contains("未登录") || msg.contains("请登录") || msg.contains("请先登录")
+                || msg.contains("重新登录")
+                || msg.matches(".*(登录|会话|令牌|凭证|token|session)(状态|信息|凭证)?(已|已经)?(失效|过期|无效|超时|expired|invalid).*")
+                || msg.contains("invalidtoken") || msg.contains("tokenhasexpired") || msg.contains("notloggedin");
+    }
+
     private static JSONObject post(String token, String path, JSONObject data, boolean write) throws Exception {
         if (token == null || !token.matches("[a-zA-Z0-9._~-]{1,8192}")) throw new Expired();
         String auth = "bearer" + token;
@@ -321,18 +361,27 @@ final class Library {
             }
             int status = connection.getResponseCode();
             if (status == 401) throw new Expired();
+            if (status >= 300 && status < 400) {
+                String location = connection.getHeaderField("Location");
+                if (location != null && location.matches("https://ids[.]qfnu[.]edu[.]cn(:443)?/authserver/login([?#].*)?"))
+                    throw new Expired();
+            }
+            if (status == 403) {
+                // A generic access denial does not prove that the session expired.
+                try (InputStream error = connection.getErrorStream()) {
+                    if (error != null) {
+                        JSONObject denial = readBody(error);
+                        if ("10001".equals(field(denial, "code")))
+                            throw new Exception("请在学校官方网页完成验证，再次登录后核对记录。");
+                        if (loginExpired(field(denial, "code"), field(denial, "msg", "message"))) throw new Expired();
+                    }
+                } catch (IOException | JSONException ignored) { }
+            }
             if (status < 200 || status >= 300) {
-                throw new Exception(write ? UNKNOWN : "学校服务响应异常（HTTP " + status + "），请检查网络或重新登录。");
+                throw new Exception(write ? UNKNOWN : "学校服务响应异常（HTTP " + status + "），请稍后重试。");
             }
             try (InputStream in = connection.getInputStream()) {
-                ByteArrayOutputStream body = new ByteArrayOutputStream();
-                byte[] chunk = new byte[8192];
-                int n;
-                while ((n = in.read(chunk)) != -1) {
-                    if (body.size() + n > 4 * 1024 * 1024) throw new IOException();
-                    body.write(chunk, 0, n);
-                }
-                response = new JSONObject(body.toString("UTF-8"));
+                response = readBody(in);
             }
         } catch (IOException | SecurityException network) {
             throw new Exception(write ? UNKNOWN : "无法连接学校服务，请检查网络后重试。");
@@ -342,14 +391,24 @@ final class Library {
             if (connection != null) connection.disconnect();
         }
         String code = field(response, "code");
-        String msg = field(response, "msg");
-        if ("401".equals(code) || msg.contains("未登录") || msg.contains("请登录")
-                || msg.contains("重新登录") || msg.contains("登录失效") || msg.contains("登录过期")) throw new Expired();
+        String msg = field(response, "msg", "message");
+        if (loginExpired(code, msg)) throw new Expired();
         if ("10001".equals(code)) throw new Exception("请在学校官方网页完成验证，再次登录后核对记录。");
         if (response.has("code") && !"1".equals(code)) {
             if ("Seat/touch_qr_books".equals(path) && (msg.contains("不用重复签到") || msg.contains("无需重复签到"))) return response;
             throw new Exception(rejection(msg, write ? "学校未接受此次申请，请在官方系统核对。" : BAD_READ));
         }
         return response;
+    }
+
+    private static JSONObject readBody(InputStream in) throws IOException, JSONException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int n;
+        while ((n = in.read(chunk)) != -1) {
+            if (body.size() + n > 4 * 1024 * 1024) throw new IOException();
+            body.write(chunk, 0, n);
+        }
+        return new JSONObject(body.toString("UTF-8"));
     }
 }

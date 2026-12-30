@@ -37,6 +37,7 @@ final class Plans {
     private static final String CHANNEL = "study_plans";
     private static final String EXPIRED = "已错过时间，未执行";
     private static final String UNCERTAIN = "执行中断，请先核对学校记录";
+    private static final String LOGIN_REQUIRED = "学校登录已失效，请重新登录并核对预约。任务不会自动重试。";
     private static final Map<String, JSONObject> active = new HashMap<>();
     private static final Pattern PRIVATE = Pattern.compile(
         "(?i)\"(?:token|password|username|authorization|cookie|ticket|secret|pass)\"\\s*:");
@@ -52,6 +53,13 @@ final class Plans {
 
     static boolean exact(Context c) {
         return Build.VERSION.SDK_INT < 31 || c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
+    }
+
+    static boolean notifications(Context c) {
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        return manager.areNotificationsEnabled() &&
+                (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
     }
 
     // New identity on every schedule prevents a delayed alarm from running a replacement.
@@ -91,6 +99,7 @@ final class Plans {
     }
 
     static synchronized void schedule(Context c, JSONObject plan) throws Exception {
+        requireActive(c, plan);
         String raw = plan.toString();
         if (raw == null || PRIVATE.matcher(raw).find()) throw new Exception("任务不能保存登录资料");
         JSONObject p = new JSONObject(raw);
@@ -144,8 +153,13 @@ final class Plans {
         toCancel.addAll(active.values());
         active.clear();
         prefs(c).edit().clear().apply();
-        for (JSONObject p : toCancel) disarm(c, p);
-        for (String kind : KINDS) c.getSystemService(NotificationManager.class).cancel(number(kind));
+        for (JSONObject p : toCancel) {
+            try { disarm(c, p); } catch (RuntimeException ignored) { /* Task keys already invalidated. */ }
+        }
+        for (String kind : KINDS) {
+            try { c.getSystemService(NotificationManager.class).cancel(number(kind)); }
+            catch (RuntimeException ignored) { }
+        }
     }
 
     static synchronized List<String> history(Context c) {
@@ -190,7 +204,8 @@ final class Plans {
             PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
             nm.notify(number(kind), new Notification.Builder(c, CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(safe(p.optString("title")))
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(LOGIN_REQUIRED.equals(message) ? "登录失效 · " + safe(p.optString("title")) : safe(p.optString("title")))
                     .setContentText(safe(message)).setStyle(new Notification.BigTextStyle().bigText(safe(message)))
                     .setContentIntent(open).setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build());
         } catch (RuntimeException ignored) { /* A disabled channel must not trigger a retry. */ }
@@ -229,6 +244,8 @@ final class Plans {
     }
 
     static synchronized void requireActive(Context c, JSONObject p) throws Exception {
+        if (!p.optString("revision").equals(Session.revision(c)))
+            throw new Exception("登录账号已变化，请重新选择。");
         if (!p.has("key")) return;  // Direct user action.
         if (p != active.get(p.optString("kind"))) throw new Exception("任务已停止");
         long late = System.currentTimeMillis() - p.optLong("at");
@@ -236,12 +253,16 @@ final class Plans {
     }
 
     static void run(Context c, String key) {
+        String revision = Session.revision(c);
         JSONObject p = claim(c, key);
         if (p == null) return;
         String result;
         try {
             requireActive(c, p);
             result = Actions.execute(c, p);
+        } catch (Library.Expired expired) {
+            Session.expire(c, revision);
+            result = LOGIN_REQUIRED;
         } catch (Exception e) {
             result = safe(e.getMessage());
         }

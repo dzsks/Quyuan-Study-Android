@@ -25,7 +25,7 @@ public class LoginActivity extends Activity {
     private static final String LOGIN = "https://" + IDS + "/authserver/login?service=" + Uri.encode(CAS);
     private WebView w;
     private TextView label;
-    private boolean handled;
+    private boolean handled, remember;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -68,7 +68,25 @@ public class LoginActivity extends Activity {
                 if(req.isForMainFrame() && !handled) showFailure();
             }
         });
-        w.loadUrl(LOGIN);
+        remember = getIntent().getBooleanExtra("remember", false);
+        if (remember && Session.remember(this)) w.loadUrl(LOGIN);
+        else startFresh();
+    }
+
+    private void startFresh() {
+        WebStorage.getInstance().deleteAllData();
+        CookieManager.getInstance().removeAllCookies(ignored -> {
+            if (isFinishing() || isDestroyed()) return;
+            handled = false;
+            label.setText(R.string.school_auth);
+            w.setVisibility(View.VISIBLE);
+            w.loadUrl(LOGIN);
+        });
+    }
+
+    static void forgetLogin() {
+        CookieManager.getInstance().removeAllCookies(null);
+        WebStorage.getInstance().deleteAllData();
     }
 
     private boolean intercept(Uri u) {
@@ -87,7 +105,7 @@ public class LoginActivity extends Activity {
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
                             try {
-                                Session.save(this,token);
+                                Session.save(this,token,remember);
                                 setResult(RESULT_OK);
                                 finish();
                             } catch(Exception failure) { showFailure(); }
@@ -169,7 +187,7 @@ public class LoginActivity extends Activity {
         label.setText(R.string.auth_failure);
         new AlertDialog.Builder(this).setTitle("学校登录未完成")
                 .setMessage("请检查网络和统一认证页面。学校返回的地址或登录信息不符合预期时，应用会停止登录。")
-                .setPositiveButton("重试",(d,b)->{handled=false;label.setText(R.string.school_auth);w.setVisibility(View.VISIBLE);w.loadUrl(LOGIN);})
+                .setPositiveButton("重新认证",(d,b)->startFresh())
                 .setNegativeButton("返回",(d,b)->finish()).setCancelable(false).show();
     }
 
@@ -179,7 +197,8 @@ public class LoginActivity extends Activity {
             w.clearHistory();
             w.clearCache(true);
             w.destroy();
-            CookieManager.getInstance().removeAllCookies(null);
+            if (remember && Session.remember(this)) CookieManager.getInstance().flush();
+            else CookieManager.getInstance().removeAllCookies(null);
             WebStorage.getInstance().deleteAllData();
         }
         super.onDestroy();

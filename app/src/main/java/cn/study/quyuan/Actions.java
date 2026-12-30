@@ -16,6 +16,7 @@ final class Actions {
     static final class Room {
         final String area, building, name;
         final Map<String,String> numbers = new LinkedHashMap<>();
+        final List<SeatMapView.Spot> positions = new ArrayList<>();
         final Set<String> power = new HashSet<>();
         Room(JSONObject r) throws Exception {
             area = r.getString("area");
@@ -27,6 +28,9 @@ final class Actions {
                 String no=s.getString("no");
                 numbers.put(no,s.getString("id"));
                 if(s.getBoolean("power")) power.add(no);
+                double x=s.optDouble("x"), y=s.optDouble("y");
+                if(x>=0 && y>=0 && x<=100 && y<=100)
+                    positions.add(new SeatMapView.Spot(no,(float)x,(float)y,true,power.contains(no)));
             }
         }
         String title() {return building+" · "+name;}
