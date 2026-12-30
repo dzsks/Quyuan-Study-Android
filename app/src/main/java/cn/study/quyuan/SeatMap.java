@@ -106,10 +106,10 @@ final class SeatMap {
         boolean shortScreen=a.getResources().getConfiguration().screenHeightDp<490;
         int width=a.getResources().getConfiguration().screenWidthDp;
         boolean sidebar=shortScreen && width>=480;
-        Dialog dialog=new Dialog(a,android.R.style.Theme_Material_Light_NoActionBar);
+        Dialog dialog=new Dialog(a,R.style.AppTheme);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root=a.col();
-        root.setBackgroundColor(PAPER);
+        root.setBackground(new StudyUI.Paper(a));
         int pad=a.dp(shortScreen || width<360?9:14);
         root.setPadding(pad,0,pad,shortScreen?0:pad);
         LinearLayout bar=a.add(root,a.row(),FULL,WRAP,0,0);
@@ -164,7 +164,8 @@ final class SeatMap {
         } else {
             a.add(root,map,FULL,0,shortScreen?3:12,1);
         }
-        map.setBackground(a.box(WHITE,16,LINE));
+        map.setBackground(a.box(WHITE,22,0));
+        map.setElevation(a.dp(2));
         map.setClipToOutline(true);
         LinearLayout tools=a.add(controls,a.row(),FULL,WRAP,shortScreen?0:8,0);
         a.add(tools,a.opt("－",false,()->map.zoom(.6f)),50,WRAP,0,0)
@@ -198,6 +199,7 @@ final class SeatMap {
         }
         dialog.setContentView(root);
         a.showSeats(dialog);
+        StudyUI.enter(map,0,a.dp(10));
         Window window=dialog.getWindow();
         if(window!=null)window.setLayout(FULL,FULL);
     }

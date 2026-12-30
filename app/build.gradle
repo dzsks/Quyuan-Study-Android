@@ -14,7 +14,10 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
     buildTypes {
-        debug { applicationIdSuffix '.dev' }
+        debug {
+            applicationIdSuffix '.dev'
+            versionNameSuffix '-preview.2'
+        }
         release { minifyEnabled false }
     }
 }

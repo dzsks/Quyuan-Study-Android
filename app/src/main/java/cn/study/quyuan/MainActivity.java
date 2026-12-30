@@ -22,11 +22,13 @@ import java.util.function.Consumer;
 import static cn.study.quyuan.Actions.*;
 
 public class MainActivity extends Activity {
-    static final int INK=0xff163d36, GREEN=0xff08644f, MUTED=0xff586f67, PAPER=0xfff5f6f1,
-        LIGHT=0xffe5f2e9, WHITE=0xffffffff, LINE=0xffd7e2dc, ORANGE=0xff984916;
+    static final int INK=0xff172924, GREEN=0xff095e50, MUTED=0xff526961, PAPER=0xfff7f6ef,
+        LIGHT=0xffd9eee6, WHITE=0xfffdfefa, LINE=0xffdae5dd, ORANGE=0xff99481e;
     static final int FULL=-1, WRAP=-2;
     static final String[] KINDS={"book","in","out"}, TASKS={"定时预约","自动签到","自动签退"};
     private int page=0, offset=0, roomIndex=0, mode=0;
+    private int previousPage=-1, previousRoom=-1, previousMode=-1, previousDay=-1;
+    private StudyUI.Paper paper;
     private LocalDate base;
     private String currentRevision;
     private String seat="001";
@@ -59,6 +61,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        paper=new StudyUI.Paper(this);
         list=rooms(this);
         prefs=getSharedPreferences("selection",MODE_PRIVATE);
         base=today();
@@ -157,6 +160,7 @@ public class MainActivity extends Activity {
     void hit(View v,int bg,int radius,int edge,Runnable run) {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x226db994),box(bg,radius,edge),box(WHITE,radius,0)));
         v.setFocusable(true);
+        StudyUI.touch(v);
         v.setOnClickListener(x->{if(!busy)run.run();});
     }
     TextView text(String s,int size,int color,boolean bold) {
@@ -173,7 +177,7 @@ public class MainActivity extends Activity {
     TextView btn(String s,boolean filled,Runnable action) {
         TextView v=text(s,15,filled?WHITE:GREEN,true);
         v.setPadding(dp(10),dp(10),dp(10),dp(10));v.setGravity(Gravity.CENTER);v.setMinHeight(dp(50));
-        hit(v,filled?GREEN:WHITE,14,filled?0:LINE,action);
+        hit(v,filled?GREEN:WHITE,18,filled?0:LINE,action);
         return v;
     }
     void rule(LinearLayout p,int top){View v=new View(this);v.setBackgroundColor(LINE);add(p,v,FULL,1,top,0);}
@@ -191,18 +195,63 @@ public class MainActivity extends Activity {
     }
     void toast(String s) {Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     void go(int p) {page=p;if(page==1 && signed()) refresh(null);else render();}
+    private void header(LinearLayout top) {
+        boolean shortScreen=getResources().getConfiguration().screenHeightDp<500;
+        top.setPadding(dp(20),dp(shortScreen?4:compact()?12:20),dp(16),dp(shortScreen?4:13));
+        LinearLayout names=add(top,col(),0,WRAP,0,1);
+        String title=page==0?"曲园自习":page==1?"我的预约":"定时任务";
+        TextView heading=line(names,title,shortScreen?23:29,INK,true,0);
+        heading.setLetterSpacing(.015f);
+        if(!shortScreen){
+            LinearLayout caption=add(names,row(),FULL,WRAP,4,0);
+            View dash=add(caption,new View(this),14,2,0,0);
+            dash.setBackground(box(GREEN,2,0));gap(caption,6);
+            String hint=page==0?"曲阜师范大学图书馆":page==1?
+                    today().format(DateTimeFormatter.ofPattern("M 月 d 日  E",Locale.CHINA)):"北京时间  ·  单次执行";
+            add(caption,text(hint,12,MUTED,false),0,WRAP,0,1);
+        }
+        LinearLayout account=add(top,row(),WRAP,48,0,0);
+        account.setPadding(dp(12),0,dp(12),0);
+        add(account,StudyUI.icon(this,StudyUI.ACCOUNT,INK),18,18,0,0);gap(account,5);
+        add(account,text(Session.stored(this)?"账号管理":"学校登录",13,INK,true),WRAP,WRAP,0,0);
+        hit(account,0xecffffff,24,0,()->{if(Session.stored(this))account();else login(null);});
+        account.setElevation(dp(2));gap(top,8);
+        View help=add(top,StudyUI.icon(this,StudyUI.INFO,INK),48,48,0,0);
+        help.setContentDescription("使用说明与来源");
+        help.setPadding(dp(13),dp(13),dp(13),dp(13));
+        hit(help,0xecffffff,24,0,this::about);help.setElevation(dp(2));
+    }
+    private void navigation() {
+        boolean flat=getResources().getConfiguration().screenHeightDp<500;
+        LinearLayout outer=add(root,row(),FULL,WRAP,0,0);
+        outer.setPadding(dp(18),dp(6),dp(18),dp(flat?6:13));
+        outer.setGravity(Gravity.CENTER);
+        int width=getResources().getConfiguration().screenWidthDp;
+        LinearLayout nav=add(outer,row(),width>526?480:FULL,WRAP,0,0);
+        nav.setPadding(dp(5),dp(5),dp(5),dp(5));
+        nav.setBackground(box(0xfafffffc,30,0));nav.setElevation(dp(4));
+        for(int i=0;i<3;i++) {
+            int k=i;
+            boolean selected=k==page;
+            LinearLayout cell=add(nav,row(),0,WRAP,0,1);
+            cell.setGravity(Gravity.CENTER);
+            cell.setMinimumHeight(dp(48));
+            hit(cell,selected?LIGHT:0,25,0,()->go(k));
+            int ink=selected?GREEN:MUTED;
+            if(width>=355 && getResources().getConfiguration().fontScale<=1.2f){
+                add(cell,StudyUI.icon(this,i,ink),19,19,0,0);gap(cell,5);
+            }
+            TextView label=add(cell,text(new String[]{"选座","我的预约","定时任务"}[i],13,ink,selected),WRAP,WRAP,0,0);
+            label.setGravity(Gravity.CENTER);
+            cell.setSelected(selected);
+            if(selected && previousPage>=0 && previousPage!=page)
+                StudyUI.enter(cell,dp(previousPage<page?-9:9),0);
+        }
+    }
     void render() {
-        int y=scroll==null || root==null || root.getId()!=page ? 0 : scroll.getScrollY();
-        root=col();root.setId(page);
-        LinearLayout top=add(root,row(),FULL,WRAP,0,0);
-        top.setPadding(dp(20),dp(6),dp(14),dp(5));
-        ImageView logo=add(top,new ImageView(this),32,32,0,0);
-        logo.setImageResource(R.drawable.mark);
-        gap(top,9);
-        add(top,text("曲园自习",19,INK,true),0,WRAP,0,1);
-        TextView account=text(Session.stored(this)?"账号管理":"学校登录",14,GREEN,true);
-        account.setPadding(dp(10),0,dp(10),0);
-        add(top,account,WRAP,48,0,0); hit(account,0,14,0,()->{if(Session.stored(this)) account();else login(null);});
+        int y=scroll==null || previousPage!=page ? 0 : scroll.getScrollY();
+        root=col();root.setBackground(paper);
+        header(add(root,row(),FULL,WRAP,0,0));
         if(Session.expired(this)) {
             TextView warning=add(root,text("学校登录已失效，点此重新登录  ›",14,ORANGE,true),FULL,WRAP,0,0);
             warning.setPadding(dp(20),dp(12),dp(20),dp(12));
@@ -211,111 +260,112 @@ public class MainActivity extends Activity {
         }
         scroll=add(root,new ScrollView(this),FULL,0,0,1);
         scroll.setVerticalScrollBarEnabled(false);
-        body=col(); body.setPadding(dp(20),dp(5),dp(20),dp(22));
-        scroll.addView(body,new ScrollView.LayoutParams(FULL,WRAP));
-        if(page==0) home();else if(page==1) mine();else tasks();
-        View div=new View(this);div.setBackgroundColor(LINE);
-        root.addView(div,new LinearLayout.LayoutParams(FULL,1));
-        LinearLayout nav=add(root,row(),FULL,70,0,0);
-        nav.setBackgroundColor(WHITE);
-        for(int i=0;i<3;i++){
-            final int k=i;
-            LinearLayout cell=col();cell.setGravity(Gravity.CENTER);
-            add(nav,cell,0,FULL,0,1);hit(cell,WHITE,12,0,()->go(k));
-            View icon=new View(this) {
-                private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-                @Override protected void onDraw(Canvas c) {
-                    float unit=getWidth()/24f;c.scale(unit,unit);
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(k==page?2.0f:1.65f);p.setColor(k==page?GREEN:MUTED);
-                    p.setStrokeJoin(Paint.Join.ROUND);p.setStrokeCap(Paint.Cap.ROUND);
-                    if(k==0) {
-                        c.drawRoundRect(5,3,19,13,3,3,p);c.drawRoundRect(3,13,21,17,1.7f,1.7f,p);
-                        c.drawLine(6,17,6,21,p);c.drawLine(18,17,18,21,p);
-                    } else if(k==1) {
-                        c.drawRoundRect(3,5,21,21,3,3,p);c.drawLine(8,3,8,7,p);c.drawLine(16,3,16,7,p);
-                        c.drawLine(3,10,21,10,p);c.drawLine(9,15,11,17,p);c.drawLine(11,17,15,13,p);
-                    } else { c.drawCircle(12,12,9,p);c.drawLine(12,7,12,12,p);c.drawLine(12,12,16,14,p); }
-                }
-            };
-            add(cell,icon,24,24,0,0);
-            TextView t=add(cell,text(new String[]{"选座","我的预约","定时任务"}[i],12,k==page?GREEN:MUTED,k==page),WRAP,WRAP,4,0);
-            cell.setSelected(k==page);
-        }
+        body=col();body.setPadding(dp(18),dp(6),dp(18),dp(15));
+        int width=getResources().getConfiguration().screenWidthDp;
+        scroll.addView(body,new ScrollView.LayoutParams(width>580?dp(570):FULL,WRAP,Gravity.CENTER_HORIZONTAL));
+        if(page==0)home();else if(page==1)mine();else tasks();
+        navigation();
         setContentView(root);
         ScrollView target=scroll;
-        if(y>0) target.post(()->target.scrollTo(0,y));
+        if(y>0)target.post(()->target.scrollTo(0,y));
+        if(previousPage!=page)StudyUI.enter(body,previousPage<0?0:dp(previousPage<page?14:-14),dp(6));
+        previousPage=page;
+        previousRoom=roomIndex;
+        previousDay=offset;
+        previousMode=mode;
     }
     boolean compact() {return getResources().getConfiguration().screenHeightDp<720;}
-    void banner(String head,String title) {
-        int height=compact()?94:132;
-        FrameLayout hero=add(body,new FrameLayout(this),FULL,height,0,0);
-        hero.setBackground(box(0xff104d40,21,0));hero.setClipToOutline(true);
-        ImageView scene=new ImageView(this);scene.setImageResource(R.drawable.study);
-        int width=Math.min(184, (getResources().getConfiguration().screenWidthDp-40)*49/100);
-        hero.addView(scene,new FrameLayout.LayoutParams(dp(width),dp(height),Gravity.END|Gravity.BOTTOM));
-        LinearLayout copy=col();copy.setGravity(Gravity.CENTER_VERTICAL);
-        copy.setPadding(dp(19),0,0,0);
-        line(copy,head,12,0xffcbe4d8,false,0);
-        line(copy,title,compact()?23:26,0xfffff8e8,true,7);
-        hero.addView(copy,new FrameLayout.LayoutParams(WRAP,FULL));
-    }
-    void headline(String title) {line(body,title,16,INK,true,compact()?12:20);}
+    void headline(String title) {line(body,title,14,MUTED,true,compact()?11:18);}
     LinearLayout card(LinearLayout parent,int top) {
         LinearLayout p=add(parent,col(),FULL,WRAP,top,0);
-        p.setBackground(box(WHITE,16,0));p.setPadding(dp(16),dp(15),dp(16),dp(15));return p;
+        p.setBackground(box(WHITE,22,0));
+        p.setElevation(dp(2));
+        p.setPadding(dp(17),dp(15),dp(17),dp(15));
+        return p;
     }
     TextView opt(String title,boolean selected,Runnable act){
         TextView v=text(title,14,selected?GREEN:INK,selected);
-        v.setGravity(Gravity.CENTER);v.setPadding(dp(4),dp(11),dp(4),dp(11));v.setMinHeight(dp(49));
-        hit(v,selected?LIGHT:WHITE,12,selected?GREEN:LINE,act);
+        v.setGravity(Gravity.CENTER);v.setPadding(dp(4),dp(10),dp(4),dp(10));v.setMinHeight(dp(48));
+        hit(v,selected?LIGHT:WHITE,15,selected?GREEN:LINE,act);
         v.setSelected(selected);
         return v;
     }
     String strategy() {return mode==0?"指定 "+seat+" 号":mode==1?"插座优选":"随机空位";}
     void home() {
-        banner("曲阜师范大学图书馆","座位预约");
-        headline("预约日期");
-        LinearLayout dates=add(body,row(),FULL,WRAP,10,0);
+        boolean small=compact();
+        LinearLayout dates=add(body,row(),FULL,WRAP,1,0);
+        dates.setBackground(box(0xbafffffc,22,0));
+        dates.setPadding(dp(4),dp(4),dp(4),dp(4));
         for(int i=0;i<=1;i++){
             int j=i;
-            if(i>0)gap(dates,10);
+            if(i>0)gap(dates,4);
             String ds=base.plusDays(i).format(DateTimeFormatter.ofPattern("MM.dd  E",Locale.CHINA));
-            add(dates,opt((i==0?"今天  ":"明天  ")+ds,offset==i,()->{offset=j;persist();render();}),0,WRAP,0,1);
+            TextView day=text((i==0?"今天   ":"明天   ")+ds,14,offset==i?WHITE:INK,offset==i);
+            day.setGravity(Gravity.CENTER);
+            day.setMinHeight(dp(48));
+            day.setSelected(offset==i);
+            hit(day,offset==i?GREEN:0,18,0,()->{if(offset!=j){offset=j;render();}});
+            add(dates,day,0,WRAP,0,1);
+            if(offset==i && previousPage==0 && previousDay!=offset)StudyUI.enter(day,dp(i==1?-16:16),0);
         }
-        headline("自习室");
-        LinearLayout place=add(body,row(),FULL,WRAP,10,0);
-        place.setPadding(dp(16),dp(13),dp(16),dp(13));
-        hit(place,WHITE,14,LINE,this::pickRoom);
+
+        LinearLayout roomCard=card(body,small?12:18);
+        roomCard.setPadding(dp(15),dp(8),dp(15),dp(6));
+        LinearLayout place=add(roomCard,row(),FULL,WRAP,0,0);
+        hit(place,0,15,0,this::pickRoom);
         LinearLayout desc=add(place,col(),0,WRAP,0,1);
+        desc.setPadding(dp(3),dp(8),0,dp(8));
         line(desc,room().building,13,MUTED,false,0);
-        line(desc,room().name,17,INK,true,4);
-        add(place,text("更换  ›",14,GREEN,true),WRAP,WRAP,0,0);
-        add(body,btn(room().positions.isEmpty()?"在线查看座位分布图":"座位分布图  ·  "+room().positions.size()+" 座",
-                false,this::openMap),FULL,WRAP,9,0);
+        line(desc,room().name,small?20:23,INK,true,5);
+        line(desc,"更换自习室  ›",13,GREEN,true,8);
+        int width=getResources().getConfiguration().screenWidthDp;
+        int diagramWidth=width>=390?146:width>=350?124:96;
+        StudyUI.FloorPlan miniature=add(place,new StudyUI.FloorPlan(this,room()),diagramWidth,small?93:112,0,0);
+        hit(miniature,0,15,0,this::openMap);
+        miniature.setContentDescription("查看座位图");
+        if(previousPage==0 && previousRoom!=roomIndex)StudyUI.enter(miniature,dp(12),dp(-6));
+        rule(roomCard,3);
+        LinearLayout map=add(roomCard,row(),FULL,WRAP,0,0);
+        map.setMinimumHeight(dp(48));hit(map,0,12,0,this::openMap);
+        add(map,StudyUI.icon(this,StudyUI.PLAN,GREEN),19,19,0,0);gap(map,8);
+        add(map,text("座位分布图",15,INK,true),0,WRAP,0,1);
+        String total=room().positions.isEmpty()?"在线查看":room().positions.size()+" 座";
+        add(map,text(total,13,MUTED,false),WRAP,WRAP,0,0);gap(map,7);
+        add(map,StudyUI.icon(this,StudyUI.ARROW,GREEN),18,18,0,0);
+
         headline("选座方式");
-        LinearLayout modes=add(body,row(),FULL,WRAP,10,0);
+        LinearLayout modes=add(body,row(),FULL,WRAP,9,0);
         for(int i=0;i<3;i++){
             int m=i;
             if(i>0)gap(modes,8);
             boolean available=i==0?!room().numbers.isEmpty():i==1?!room().power.isEmpty():true;
-            TextView v=opt(new String[]{"指定座位","插座优选","随机空位"}[i],mode==i,()->{
+            boolean selected=mode==i;
+            int ink=selected?GREEN:available?INK:0xff7f8b87;
+            LinearLayout tile=add(modes,col(),0,WRAP,0,1);
+            tile.setGravity(Gravity.CENTER);
+            int py=dp(small?9:13);
+            tile.setPadding(dp(2),py,dp(2),py);
+            add(tile,StudyUI.icon(this,new int[]{StudyUI.CHAIR,StudyUI.BOLT,StudyUI.SHUFFLE}[i],ink),23,23,0,0);
+            TextView label=add(tile,text(new String[]{"指定座位","插座优选","随机空位"}[i],14,ink,selected),WRAP,WRAP,6,0);
+            label.setGravity(Gravity.CENTER);
+            hit(tile,selected?0xffe5f5eb:0xfafffffc,18,selected?GREEN:0,()->{
                 if(!available){info("暂不支持",m==0?"这间自习室暂无离线座位表。请先查询空位，再从实时结果中指定。":"该自习室暂无插座参考数据，可以选择随机空位。");return;}
                 if(m==0){pickSeat();return;}
-                mode=m;persist();render();
+                if(mode!=m){mode=m;persist();render();}
             });
-            if(!available)v.setTextColor(0xff84928d);
-            add(modes,v,0,WRAP,0,1);
+            tile.setSelected(selected);
+            if(selected && previousPage==0 && previousMode!=mode)StudyUI.enter(tile,0,dp(4));
         }
         if(mode==0) {
             add(body,btn("已选 "+seat+" 号     ·     更换座位",false,this::pickSeat),FULL,WRAP,10,0);
         } else {
-            String hint=mode==1?"按原项目的插座清单筛选，实际以现场为准。":"仅在本自习室的实时空位中随机选一个。";
-            line(body,hint,13,MUTED,false,11);
+            String hint=mode==1?"优先匹配本室 "+room().power.size()+" 个插座参考位，位置以现场为准。":"从当前自习室的空位中随机选一个，确认后再预约。";
+            line(body,hint,13,MUTED,false,10);
         }
-        add(body,btn(signed()?"查询空位":"登录并查询空位",true,()->guard(this::query)),FULL,WRAP,20,0);
-        add(body,btn("定时预约",false,()->guard(this::bookLater)),FULL,WRAP,10,0);
-        TextView about=line(body,"使用说明与来源",13,MUTED,false,8);about.setGravity(Gravity.CENTER);about.setMinHeight(dp(48));hit(about,0,10,0,this::about);
+        LinearLayout actions=add(body,row(),FULL,WRAP,small?15:23,0);
+        add(actions,btn(signed()?"查询空位":"登录并查询空位",true,()->guard(this::query)),0,WRAP,0,1.48f);
+        gap(actions,10);
+        add(actions,btn("定时预约",false,()->guard(this::bookLater)),0,WRAP,0,1);
     }
     void pickRoom() {
         ScrollView sw=new ScrollView(this);
@@ -415,7 +465,7 @@ public class MainActivity extends Activity {
              new ArrayList<>(room().numbers.keySet()),focus,this::chooseSeat);
     }
     void about() {
-        info("曲园自习  1.0.1","个人学习工具，非学校官方应用。选择日期和自习室后，查询只读取空位，确认后才会预约。默认使用学校返回的首个开放时段。\n\n自动签到、自动签退需在“我的预约”中按记录开启。原项目将自动签到列为违规操作，请遵守馆规，到馆后按要求签到。\n\n学校登录页使用 HTTPS，图书馆接口使用 HTTP，登录凭据及预约信息在传输中可能被读取。请仅在可信网络使用。\n\n改编自 W1ndys / qfnu-library-book，原作 sakurasep，合并 CunchuanHuang 的座位资料。重写安卓界面、登录和定时功能。\nhttps://github.com/w1ndys/qfnu-library-book\nCC BY-NC 4.0 · 署名，非商业使用\nhttps://creativecommons.org/licenses/by-nc/4.0/");
+        info(getPackageName().endsWith(".dev")?"曲园自习 · 预览版":"曲园自习","个人学习工具，非学校官方应用。选择日期和自习室后，查询只读取空位，确认后才会预约。默认使用学校返回的首个开放时段。\n\n自动签到、自动签退需在“我的预约”中按记录开启。原项目将自动签到列为违规操作，请遵守馆规，到馆后按要求签到。\n\n学校登录页使用 HTTPS，图书馆接口使用 HTTP，登录凭据及预约信息在传输中可能被读取。请仅在可信网络使用。\n\n改编自 W1ndys / qfnu-library-book，原作 sakurasep，合并 CunchuanHuang 的座位资料。重写安卓界面、登录和定时功能。\nhttps://github.com/w1ndys/qfnu-library-book\nCC BY-NC 4.0 · 署名，非商业使用\nhttps://creativecommons.org/licenses/by-nc/4.0/");
     }
     void guard(Runnable act) {if(signed())act.run();else login(act);}
     void account(){
@@ -574,11 +624,13 @@ public class MainActivity extends Activity {
     }
     void mine() {
         lastPlans=summary();
-        banner("曲阜师范大学图书馆","我的预约");
         if(!signed()) {
-            LinearLayout p=card(body,16);
-            line(p,"登录后同步预约",18,INK,true,0);
-            line(p,"选择当天的预约即可手动签到，也可分别设置自动签到和签退。退出登录会清空本机任务。",14,MUTED,false,8);
+            LinearLayout p=card(body,6);
+            p.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView study=add(p,new ImageView(this),184,136,10,0);
+            study.setImageResource(R.drawable.study);
+            line(p,"登录后同步预约",21,INK,true,9).setGravity(Gravity.CENTER);
+            line(p,"在这里核对预约、签到和签退，也可以分别设置两项定时任务。",14,MUTED,false,12).setGravity(Gravity.CENTER);
             add(p,btn("学校登录",true,()->login(()->refresh(null))),FULL,WRAP,16,0);
             return;
         }
@@ -633,7 +685,7 @@ public class MainActivity extends Activity {
             if(x!=null){info("已有同类任务","请先到“定时任务”取消其他预约上的同类任务。");return;}
             pickTime(actionPlan(r,in),LocalDate.parse(r.day),in?8:21,in?0:30);
         });
-        add(p,s,FULL,54,4,0);
+        s.setMinHeight(dp(54));add(p,s,FULL,WRAP,4,0);
     }
     void pickTime(JSONObject p,LocalDate date,int hour,int minute) {
         LocalDateTime now=LocalDateTime.now(ZONE);
@@ -677,12 +729,13 @@ public class MainActivity extends Activity {
     String summary(){return Plans.pending(this).toString()+Plans.history(this);}
     void tasks() {
         lastPlans=summary();
-        banner("北京时间  ·  单次执行","定时任务");
-        LinearLayout p=card(body,15);
+        LinearLayout p=card(body,6);
         for(int i=0;i<3;i++) {
             if(i>0)rule(p,6);
             JSONObject x=pending(KINDS[i]);int k=i;
             LinearLayout item=add(p,row(),FULL,WRAP,6,0);
+            add(item,StudyUI.icon(this,new int[]{StudyUI.CALENDAR,StudyUI.CHAIR,StudyUI.CLOCK}[i],GREEN),21,21,0,0);
+            gap(item,10);
             add(item,text(TASKS[i],16,INK,true),0,WRAP,0,1);
             TextView action=text(x==null?(i==0?"去选座  ›":"选预约  ›"):"取消任务",14,x==null?GREEN:ORANGE,true);
             add(item,action,WRAP,48,0,0);
@@ -710,7 +763,11 @@ public class MainActivity extends Activity {
         }else line(body,"已允许精确闹钟，请保持联网并允许后台运行。",13,GREEN,true,12);
         headline("执行记录");
         List<String> log=Plans.history(this);
-        if(log.isEmpty())line(body,"暂时没有任务执行记录。",14,MUTED,false,10);
+        if(log.isEmpty()){
+            LinearLayout empty=card(body,10);
+            line(empty,"还没有执行记录",15,INK,true,0);
+            line(empty,"定时任务的执行时间和结果会显示在这里。",13,MUTED,false,6);
+        }
         for(String s:log)line(card(body,10),s,14,INK,false,0);
     }
 }

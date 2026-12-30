@@ -1,6 +1,8 @@
 package cn.study.quyuan;
 
 import android.content.Context;
+import android.animation.ValueAnimator;
+import android.view.animation.DecelerateInterpolator;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -45,8 +47,9 @@ final class SeatMapView extends View {
     private final float density, midX, midY, spanX, spanY, side;
     private float fit, scale, panX, panY;
     private Spot selected;
+    private ValueAnimator camera;
 
-    SeatMapView(Context c, List<Spot> points, boolean live, String selected, Consumer<Spot> onPick) {
+    SeatMapView(Context c, List<Spot> points, boolean live, String initialSeat, Consumer<Spot> onPick) {
         super(c);
         this.live = live;
         this.onPick = onPick;
@@ -62,7 +65,7 @@ final class SeatMapView extends View {
         float left = 100, right = 0, top = 100, bottom = 0, pitch = 4.5f;
         for (int i = 0; i < seats.length; i++) {
             Spot s = seats[i];
-            if (s.no.equals(selected)) this.selected = s;
+            if (s.no.equals(initialSeat)) this.selected = s;
             left = Math.min(left, s.x);
             right = Math.max(right, s.x);
             top = Math.min(top, s.y);
@@ -102,14 +105,17 @@ final class SeatMapView extends View {
 
             @Override public boolean onSingleTapUp(MotionEvent e) {
                 // Update the preview before a quick press on the action or refresh button.
-                float before = scale;
+                boolean small = markerSize() < dp(26);
                 boolean picked = pick(e.getX(), e.getY());
-                autoFocused = picked && scale > before;
+                autoFocused = picked && small;
                 return picked;
             }
 
             @Override public boolean onDoubleTap(MotionEvent e) {
-                if (autoFocused) return true;
+                if (autoFocused) {
+                    if(selected!=null && markerSize()<dp(26))focus(x(selected),y(selected));
+                    return true;
+                }
                 if (scale > fit && side * scale >= dp(30)) reset();
                 else focus(e.getX(), e.getY());
                 return true;
@@ -125,20 +131,23 @@ final class SeatMapView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
+        stopCamera();
         if (w <= 0 || h <= 0) return;
         float oldFit = fit;
         fit = Math.min(Math.max(1, w - dp(20)) / spanX, Math.max(1, h - dp(20)) / spanY);
-        if (oldFit == 0 || scale <= oldFit) reset();
+        if (oldFit == 0 || scale <= oldFit) fitNow();
         else scaleAt(fit / oldFit, w / 2f, h / 2f);
     }
 
-    void reset() {
+    private void fitNow() {
         scale = fit;
         panX = panY = 0;
         invalidate();
     }
 
-    void zoom(float factor) {
+    void reset() { transition(this::fitNow); }
+    void zoom(float factor) { transition(()->zoomNow(factor)); }
+    private void zoomNow(float factor) {
         if (factor > 1 && selected != null && x(selected) >= 0 && x(selected) <= getWidth()
                 && y(selected) >= 0 && y(selected) <= getHeight()) {
             scaleAt(factor, x(selected), y(selected));
@@ -159,9 +168,39 @@ final class SeatMapView extends View {
 
     private void focus(float px, float py) {
         if (scale <= 0) return;
-        panX += getWidth() / 2f - px;
-        panY += getHeight() / 2f - py;
-        scaleAt(Math.max(2f, dp(39) / (scale * side)), getWidth() / 2f, getHeight() / 2f);
+        transition(()->{
+            panX += getWidth() / 2f - px;
+            panY += getHeight() / 2f - py;
+            scaleAt(Math.max(2f, dp(39) / (scale * side)), getWidth() / 2f, getHeight() / 2f);
+        });
+    }
+
+    // Interpolate the actual camera, so picking and dragging always use the displayed positions.
+    private void transition(Runnable change) {
+        stopCamera();
+        float start=scale, x0=panX, y0=panY;
+        change.run();
+        if(start<=0 || getParent()==null || !ValueAnimator.areAnimatorsEnabled())return;
+        float end=scale, x1=panX, y1=panY;
+        if(start==end && x0==x1 && y0==y1)return;
+        camera=ValueAnimator.ofFloat(0f,1f);
+        camera.setDuration(215);
+        camera.setInterpolator(new DecelerateInterpolator(1.65f));
+        camera.addUpdateListener(v->{
+            float t=v.getAnimatedFraction();
+            scale=start+(end-start)*t;
+            panX=x0+(x1-x0)*t;
+            panY=y0+(y1-y0)*t;
+            invalidate();
+        });
+        camera.start();
+    }
+    private void stopCamera(){
+        if(camera!=null){camera.cancel();camera=null;}
+    }
+    @Override protected void onDetachedFromWindow(){
+        stopCamera();
+        super.onDetachedFromWindow();
     }
 
     private void constrain() {
@@ -222,6 +261,7 @@ final class SeatMapView extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!isEnabled()) return false;
         int action = event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN || event.getPointerCount()>1)stopCamera();
         if (getParent() != null && (action == MotionEvent.ACTION_DOWN ||
                 action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
             getParent().requestDisallowInterceptTouchEvent(action == MotionEvent.ACTION_DOWN);
