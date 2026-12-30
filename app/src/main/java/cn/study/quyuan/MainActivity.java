@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     private LinearLayout body,root;
     private ScrollView scroll;
     private List<Library.Record> records;
+    private JSONObject recentBooking;
     private Runnable afterLogin;
     private boolean busy, foreground, expiryShown;
     private Dialog seatDialog;
@@ -48,9 +49,9 @@ public class MainActivity extends Activity {
                 syncContext();
                 showExpired();
                 checkLogin();
-                if(page!=0 && !summary().equals(lastPlans)) {
-                    if(page==1)records=null;
-                    render();
+                if(page!=0 && !summary().equals(lastPlans) && choices.isEmpty()) {
+                    if(page==1 && signed())refresh(null);
+                    else render();
                 }
             }
             handler.postDelayed(this,3000);
@@ -282,6 +283,7 @@ public class MainActivity extends Activity {
         render();
     }
     void render() {
+        if(page!=1 || records==null)recentBooking=null;
         int y=scroll==null || previousPage!=page ? 0 : scroll.getScrollY();
         root=col();root.setBackground(new StudyUI.Wallpaper(this,palette));
         header(add(root,row(),FULL,WRAP,0,0));
@@ -583,11 +585,17 @@ public class MainActivity extends Activity {
         confirm("学校登录已失效","请重新登录并核对预约。定时任务需要有效登录，已尝试的操作不会自动重发。","重新登录",()->login(null));
     }
     void problem(Exception e) {
+        problem(e,"操作未完成");
+    }
+    void problem(Exception e,String title) {
         if(e instanceof Library.Expired){
             showExpired();
-        }else info("操作未完成",e.getMessage()==null?"请检查网络，并在学校系统核对预约结果。":e.getMessage());
+        }else info(title,e.getMessage()==null?"请检查网络，并在学校系统核对预约结果。":e.getMessage());
     }
     <T> void network(String name,Callable<T> work, Consumer<T> done) {
+        network(name,"操作未完成",work,done);
+    }
+    <T> void network(String name,String failureTitle,Callable<T> work, Consumer<T> done) {
         if(busy)return;
         if(!today().equals(base)){syncContext();info("日期已变化","已切换到今天，请重新核对日期。");return;}
         busy=true;
@@ -618,7 +626,7 @@ public class MainActivity extends Activity {
                     if(isFinishing() || isDestroyed())return;
                     wait.dismiss();busy=false;
                     if(!revision.equals(Session.revision(this))){syncContext();return;}
-                    problem(e);
+                    problem(e,failureTitle);
                 });
             }
         }).start();
@@ -666,16 +674,25 @@ public class MainActivity extends Activity {
     }
     void submit(JSONObject p) {
         network("正在复核并提交…",()->Actions.execute(getApplicationContext(),p),message->{
+            if("book".equals(p.optString("kind"))){
+                page=1;
+                toast(message);
+                refresh(p);
+                return;
+            }
             records=null;page=1;render();
             track(new AlertDialog.Builder(this,palette.dialog()).setTitle(message).setMessage("请刷新预约记录核对状态。需要自动签到或签退时，可在对应预约上设置。")
                     .setPositiveButton("刷新记录",(d,b)->refresh(null)).setNegativeButton("稍后",null).show());
         });
     }
-    void refresh(Runnable done) {
+    void refresh(JSONObject booking) {
         records=null;render();
-        network("正在读取预约记录…",()->Library.records(Session.get(this)),result->{
-            records=result;render();
-            if(done!=null)done.run();
+        network("正在读取预约记录…",booking==null?"预约记录未刷新":"预约成功，记录未刷新",
+                ()->Library.records(Session.get(this)),result->{
+            if(page!=1)return;
+            records=result;
+            recentBooking=booking;
+            render();
         });
     }
     JSONObject actionPlan(Library.Record r,boolean in) {
@@ -720,13 +737,22 @@ public class MainActivity extends Activity {
             add(p,btn("学校登录",true,()->login(()->refresh(null))),FULL,WRAP,16,0);
             return;
         }
+        if(recentBooking!=null){
+            line(body,"预约成功  ·  "+recentBooking.optString("day")+"  ·  "+recentBooking.optString("no")+" 号",16,palette.accent,true,12);
+            line(body,"请核对下方记录。若新预约还没显示，稍后刷新即可，无需重复预约。",13,palette.muted,false,6);
+        }
         add(body,btn("刷新预约记录",false,()->refresh(null)),FULL,WRAP,14,0);
         if(records==null){line(body,"请刷新记录，查看学校最新状态。",14,palette.muted,false,20);return;}
         if(records.isEmpty()){line(body,"学校暂未返回预约记录。",14,palette.muted,false,18);return;}
-        line(body,"请在要操作的预约下点击按钮。签到仅限当天。",13,palette.muted,false,12);
+        if(recentBooking==null)line(body,"待签到的预约可按校方规定取消，签到仅限当天。",13,palette.muted,false,12);
         List<Library.Record> copy=new ArrayList<>(records);
         String currentDay=today().toString();
-        copy.sort(Comparator.comparingInt(x->recordOrder(x,currentDay)));
+        // A successful booking has no reservation ID. Prioritize its date, never guess the target.
+        String bookedDay=recentBooking==null?"":recentBooking.optString("day");
+        copy.sort(Comparator.comparingInt(x->{
+            int order=recordOrder(x,currentDay);
+            return order<2 && x.day.equals(bookedDay)?-1:order;
+        }));
         int i=0;
         for(Library.Record r:copy){
             int order=recordOrder(r,currentDay);
@@ -750,14 +776,14 @@ public class MainActivity extends Activity {
             } else if(in) {
                 line(p,"到预约当天才可手动签到。",13,palette.muted,false,8);
             }
-            if(in) toggle(p,r,true);
-            toggle(p,r,false);
             if(in && (currentDay.equals(r.day) || today().plusDays(1).toString().equals(r.day))) {
                 if(r.canCancel()) {
                     JSONObject cancellation=recordPlan(r,"cancel","取消预约");
                     add(p,btn("取消预约",false,()->confirmCancellation(r,cancellation)),FULL,WRAP,8,0);
                 } else line(p,"学校当前未开放取消。",13,palette.muted,false,8);
             }
+            if(in) toggle(p,r,true);
+            toggle(p,r,false);
         }
     }
     JSONObject pending(String kind) {
@@ -860,6 +886,7 @@ public class MainActivity extends Activity {
             line(body,"当前闹钟可能延迟。开启后也请允许后台运行，避免省电限制。",13,palette.warn,false,8);
         }else line(body,"已允许精确闹钟，请保持联网并允许后台运行。",13,palette.accent,true,12);
         headline("执行记录");
+        add(body,btn("查看或取消预约",false,()->go(1)),FULL,WRAP,10,0);
         List<String> log=Plans.history(this);
         if(log.isEmpty()){
             LinearLayout empty=card(body,10);
