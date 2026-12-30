@@ -22,13 +22,11 @@ import java.util.function.Consumer;
 import static cn.study.quyuan.Actions.*;
 
 public class MainActivity extends Activity {
-    static final int INK=0xff172924, GREEN=0xff095e50, MUTED=0xff526961, PAPER=0xfff7f6ef,
-        LIGHT=0xffd9eee6, WHITE=0xfffdfefa, LINE=0xffdae5dd, ORANGE=0xff99481e;
+    Palette palette;
     static final int FULL=-1, WRAP=-2;
     static final String[] KINDS={"book","in","out"}, TASKS={"定时预约","自动签到","自动签退"};
     private int page=0, offset=0, roomIndex=0, mode=0;
     private int previousPage=-1, previousRoom=-1, previousMode=-1, previousDay=-1;
-    private StudyUI.Paper paper;
     private LocalDate base;
     private String currentRevision;
     private String seat="001";
@@ -60,8 +58,10 @@ public class MainActivity extends Activity {
     };
 
     @Override public void onCreate(Bundle state) {
+        palette=Palette.read(this);
+        setTheme(palette.style());
         super.onCreate(state);
-        paper=new StudyUI.Paper(this);
+        palette.bars(getWindow());
         list=rooms(this);
         prefs=getSharedPreferences("selection",MODE_PRIVATE);
         base=today();
@@ -158,7 +158,7 @@ public class MainActivity extends Activity {
         return g;
     }
     void hit(View v,int bg,int radius,int edge,Runnable run) {
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x226db994),box(bg,radius,edge),box(WHITE,radius,0)));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(palette.ripple),box(bg,radius,edge),box(palette.surface,radius,0)));
         v.setFocusable(true);
         StudyUI.touch(v);
         v.setOnClickListener(x->{if(!busy)run.run();});
@@ -175,19 +175,28 @@ public class MainActivity extends Activity {
         return add(p,text(s,size,color,bold),FULL,WRAP,top,0);
     }
     TextView btn(String s,boolean filled,Runnable action) {
-        TextView v=text(s,15,filled?WHITE:GREEN,true);
+        TextView v=text(s,15,filled?palette.onAccent:palette.accent,true);
         v.setPadding(dp(10),dp(10),dp(10),dp(10));v.setGravity(Gravity.CENTER);v.setMinHeight(dp(50));
-        hit(v,filled?GREEN:WHITE,18,filled?0:LINE,action);
+        hit(v,filled?palette.accent:palette.surface,18,filled?0:palette.line,action);
         return v;
     }
-    void rule(LinearLayout p,int top){View v=new View(this);v.setBackgroundColor(LINE);add(p,v,FULL,1,top,0);}
-    void info(String title,String s) {track(new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("知道了",null).show());}
+    void rule(LinearLayout p,int top){View v=new View(this);v.setBackgroundColor(palette.line);add(p,v,FULL,1,top,0);}
+    void info(String title,String s) {track(new AlertDialog.Builder(this,palette.dialog()).setTitle(title).setMessage(s).setPositiveButton("知道了",null).show());}
     void confirm(String title,String s,String ok,Runnable run) {
-        track(new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton(ok,(d,b)->run.run()).setNegativeButton("取消",null).show());
+        track(new AlertDialog.Builder(this,palette.dialog()).setTitle(title).setMessage(s).setPositiveButton(ok,(d,b)->run.run()).setNegativeButton("取消",null).show());
     }
     void track(Dialog d) {
         choices.add(d);
+        tintButtons(d);
         d.setOnDismissListener(ignored->choices.remove(d));
+    }
+    private void tintButtons(Dialog dialog) {
+        if(!(dialog instanceof AlertDialog))return;
+        AlertDialog d=(AlertDialog)dialog;
+        for(int id:new int[]{DialogInterface.BUTTON_POSITIVE,DialogInterface.BUTTON_NEUTRAL,DialogInterface.BUTTON_NEGATIVE}) {
+            Button b=d.getButton(id);
+            if(b!=null)b.setTextColor(palette.accent);
+        }
     }
     void dismissChoices() {
         for(Dialog d:new ArrayList<>(choices))d.dismiss();
@@ -200,26 +209,28 @@ public class MainActivity extends Activity {
         top.setPadding(dp(20),dp(shortScreen?4:compact()?12:20),dp(16),dp(shortScreen?4:13));
         LinearLayout names=add(top,col(),0,WRAP,0,1);
         String title=page==0?"曲园自习":page==1?"我的预约":"定时任务";
-        TextView heading=line(names,title,shortScreen?23:29,INK,true,0);
+        int width=getResources().getConfiguration().screenWidthDp;
+        boolean narrow=width<345 || getResources().getConfiguration().fontScale>1.15f;
+        TextView heading=line(names,title,shortScreen||narrow?23:29,palette.ink,true,0);
         heading.setLetterSpacing(.015f);
         if(!shortScreen){
             LinearLayout caption=add(names,row(),FULL,WRAP,4,0);
             View dash=add(caption,new View(this),14,2,0,0);
-            dash.setBackground(box(GREEN,2,0));gap(caption,6);
+            dash.setBackground(box(palette.accent,2,0));gap(caption,6);
             String hint=page==0?"曲阜师范大学图书馆":page==1?
                     today().format(DateTimeFormatter.ofPattern("M 月 d 日  E",Locale.CHINA)):"北京时间  ·  单次执行";
-            add(caption,text(hint,12,MUTED,false),0,WRAP,0,1);
+            add(caption,text(hint,12,palette.muted,false),0,WRAP,0,1);
         }
         LinearLayout account=add(top,row(),WRAP,48,0,0);
-        account.setPadding(dp(12),0,dp(12),0);
-        add(account,StudyUI.icon(this,StudyUI.ACCOUNT,INK),18,18,0,0);gap(account,5);
-        add(account,text(Session.stored(this)?"账号管理":"学校登录",13,INK,true),WRAP,WRAP,0,0);
-        hit(account,0xecffffff,24,0,()->{if(Session.stored(this))account();else login(null);});
-        account.setElevation(dp(2));gap(top,8);
-        View help=add(top,StudyUI.icon(this,StudyUI.INFO,INK),48,48,0,0);
-        help.setContentDescription("使用说明与来源");
+        account.setPadding(dp(narrow?6:12),0,dp(narrow?6:12),0);
+        if(!narrow){add(account,StudyUI.icon(this,StudyUI.ACCOUNT,palette.ink),18,18,0,0);gap(account,5);}
+        add(account,text(Session.stored(this)?"账号管理":"学校登录",13,palette.ink,true),WRAP,WRAP,0,0);
+        hit(account,palette.surface,24,0,()->{if(Session.stored(this))account();else login(null);});
+        account.setElevation(dp(1));gap(top,8);
+        View help=add(top,StudyUI.icon(this,StudyUI.APPEARANCE,palette.ink),48,48,0,0);
+        help.setContentDescription("外观设置");
         help.setPadding(dp(13),dp(13),dp(13),dp(13));
-        hit(help,0xecffffff,24,0,this::about);help.setElevation(dp(2));
+        hit(help,palette.surface,24,0,()->new Appearance(this).show());help.setElevation(dp(1));
     }
     private void navigation() {
         boolean flat=getResources().getConfiguration().screenHeightDp<500;
@@ -230,15 +241,15 @@ public class MainActivity extends Activity {
         int width=getResources().getConfiguration().screenWidthDp;
         LinearLayout nav=add(outer,row(),width>526?480:FULL,WRAP,0,0);
         nav.setPadding(dp(5),dp(5),dp(5),dp(5));
-        nav.setBackground(box(0xfafffffc,30,0));nav.setElevation(dp(2));
+        nav.setBackground(box(palette.surface,30,0));nav.setElevation(dp(2));
         for(int i=0;i<3;i++) {
             int k=i;
             boolean selected=k==page;
             LinearLayout cell=add(nav,row(),0,WRAP,0,1);
             cell.setGravity(Gravity.CENTER);
             cell.setMinimumHeight(dp(48));
-            hit(cell,selected?LIGHT:0,25,0,()->go(k));
-            int ink=selected?GREEN:MUTED;
+            hit(cell,selected?palette.soft:0,24,0,()->go(k));
+            int ink=selected?palette.accent:palette.muted;
             if(width>=355 && getResources().getConfiguration().fontScale<=1.2f){
                 add(cell,StudyUI.icon(this,i,ink),19,19,0,0);gap(cell,5);
             }
@@ -249,15 +260,23 @@ public class MainActivity extends Activity {
                 StudyUI.enter(cell,dp(previousPage<page?-9:9),0);
         }
     }
+    void applyPalette(Palette next) {
+        boolean changeMode=palette.dark!=next.dark;
+        palette=next;
+        next.save(this);
+        if(changeMode)setTheme(palette.style());
+        palette.bars(getWindow());
+        render();
+    }
     void render() {
         int y=scroll==null || previousPage!=page ? 0 : scroll.getScrollY();
-        root=col();root.setBackground(paper);
+        root=col();root.setBackground(new StudyUI.Wallpaper(this,palette));
         header(add(root,row(),FULL,WRAP,0,0));
         if(Session.expired(this)) {
-            TextView warning=add(root,text("学校登录已失效，点此重新登录  ›",14,ORANGE,true),FULL,WRAP,0,0);
+            TextView warning=add(root,text("学校登录已失效，点此重新登录  ›",14,palette.warn,true),FULL,WRAP,0,0);
             warning.setPadding(dp(20),dp(12),dp(20),dp(12));
             warning.setMinHeight(dp(48));
-            hit(warning,0xffffefd9,0,0,()->login(null));
+            hit(warning,palette.warningBg,0,0,()->login(null));
         }
         scroll=add(root,new ScrollView(this),FULL,0,0,1);
         scroll.setVerticalScrollBarEnabled(false);
@@ -277,18 +296,18 @@ public class MainActivity extends Activity {
         previousMode=mode;
     }
     boolean compact() {return getResources().getConfiguration().screenHeightDp<720;}
-    void headline(String title) {line(body,title,14,MUTED,true,compact()?11:18);}
+    void headline(String title) {line(body,title,14,palette.muted,true,compact()?11:18);}
     LinearLayout card(LinearLayout parent,int top) {
         LinearLayout p=add(parent,col(),FULL,WRAP,top,0);
-        p.setBackground(box(WHITE,22,0));
-        p.setElevation(dp(2));
+        p.setBackground(box(palette.surface,22,0));
+        p.setElevation(dp(1));
         p.setPadding(dp(17),dp(15),dp(17),dp(15));
         return p;
     }
     TextView opt(String title,boolean selected,Runnable act){
-        TextView v=text(title,14,selected?GREEN:INK,selected);
+        TextView v=text(title,14,selected?palette.accent:palette.ink,selected);
         v.setGravity(Gravity.CENTER);v.setPadding(dp(4),dp(10),dp(4),dp(10));v.setMinHeight(dp(48));
-        hit(v,selected?LIGHT:WHITE,15,selected?GREEN:LINE,act);
+        hit(v,selected?palette.soft:palette.surface,15,selected?palette.accent:palette.line,act);
         v.setSelected(selected);
         return v;
     }
@@ -296,44 +315,47 @@ public class MainActivity extends Activity {
     void home() {
         boolean small=compact();
         LinearLayout dates=add(body,row(),FULL,WRAP,1,0);
-        dates.setBackground(box(0xbafffffc,22,0));
+        dates.setBackground(box(palette.surface,22,0));
         dates.setPadding(dp(4),dp(4),dp(4),dp(4));
         for(int i=0;i<=1;i++){
             int j=i;
             if(i>0)gap(dates,4);
-            String ds=base.plusDays(i).format(DateTimeFormatter.ofPattern("MM.dd  E",Locale.CHINA));
-            TextView day=text((i==0?"今天   ":"明天   ")+ds,14,offset==i?WHITE:INK,offset==i);
+            String format=getResources().getConfiguration().fontScale>1.2f?"MM.dd":"MM.dd  E";
+            String ds=base.plusDays(i).format(DateTimeFormatter.ofPattern(format,Locale.CHINA));
+            TextView day=text((i==0?"今天   ":"明天   ")+ds,14,offset==i?palette.onAccent:palette.ink,offset==i);
             day.setGravity(Gravity.CENTER);
             day.setMinHeight(dp(48));
             day.setSelected(offset==i);
-            hit(day,offset==i?GREEN:0,18,0,()->{if(offset!=j){offset=j;render();}});
+            hit(day,offset==i?palette.accent:0,18,0,()->{if(offset!=j){offset=j;render();}});
             add(dates,day,0,WRAP,0,1);
             if(offset==i && previousPage==0 && previousDay!=offset)StudyUI.enter(day,dp(i==1?-16:16),0);
         }
 
-        LinearLayout roomCard=card(body,small?12:18);
+        LinearLayout roomCard=card(body,small?13:19);
         roomCard.setPadding(dp(15),dp(8),dp(15),dp(6));
         LinearLayout place=add(roomCard,row(),FULL,WRAP,0,0);
         hit(place,0,15,0,this::pickRoom);
         LinearLayout desc=add(place,col(),0,WRAP,0,1);
         desc.setPadding(dp(3),dp(8),0,dp(8));
-        line(desc,room().building,13,MUTED,false,0);
-        line(desc,room().name,small?20:23,INK,true,5);
-        line(desc,"更换自习室  ›",13,GREEN,true,8);
+        line(desc,room().building,13,palette.muted,false,0);
+        line(desc,room().name,small?20:23,palette.ink,true,5);
+        LinearLayout change=add(desc,row(),FULL,WRAP,9,0);
+        add(change,text("更换自习室",13,palette.accent,true),WRAP,WRAP,0,0);
+        add(change,StudyUI.icon(this,StudyUI.CHEVRON,palette.accent),15,15,0,0);
         int width=getResources().getConfiguration().screenWidthDp;
-        int diagramWidth=width>=390?146:width>=350?124:96;
-        StudyUI.FloorPlan miniature=add(place,new StudyUI.FloorPlan(this,room()),diagramWidth,small?93:112,0,0);
+        int diagramWidth=width>=390?152:width>=350?128:90;
+        StudyUI.FloorPlan miniature=add(place,new StudyUI.FloorPlan(this,room(),palette),diagramWidth,small?93:112,0,0);
         hit(miniature,0,15,0,this::openMap);
         miniature.setContentDescription("查看座位图");
         if(previousPage==0 && previousRoom!=roomIndex)StudyUI.enter(miniature,dp(12),dp(-6));
         rule(roomCard,3);
         LinearLayout map=add(roomCard,row(),FULL,WRAP,0,0);
         map.setMinimumHeight(dp(48));hit(map,0,12,0,this::openMap);
-        add(map,StudyUI.icon(this,StudyUI.PLAN,GREEN),19,19,0,0);gap(map,8);
-        add(map,text("座位分布图",15,INK,true),0,WRAP,0,1);
+        add(map,StudyUI.icon(this,StudyUI.PLAN,palette.accent),19,19,0,0);gap(map,8);
+        add(map,text("座位分布图",15,palette.ink,true),0,WRAP,0,1);
         String total=room().positions.isEmpty()?"在线查看":room().positions.size()+" 座";
-        add(map,text(total,13,MUTED,false),WRAP,WRAP,0,0);gap(map,7);
-        add(map,StudyUI.icon(this,StudyUI.ARROW,GREEN),18,18,0,0);
+        add(map,text(total,13,palette.muted,false),WRAP,WRAP,0,0);gap(map,7);
+        add(map,StudyUI.icon(this,StudyUI.ARROW,palette.accent),18,18,0,0);
 
         headline("选座方式");
         LinearLayout modes=add(body,row(),FULL,WRAP,9,0);
@@ -342,15 +364,15 @@ public class MainActivity extends Activity {
             if(i>0)gap(modes,8);
             boolean available=i==0?!room().numbers.isEmpty():i==1?!room().power.isEmpty():true;
             boolean selected=mode==i;
-            int ink=selected?GREEN:available?INK:0xff7f8b87;
+            int ink=selected?palette.accent:available?palette.ink:palette.faint;
             LinearLayout tile=add(modes,col(),0,WRAP,0,1);
             tile.setGravity(Gravity.CENTER);
-            int py=dp(small?9:13);
+            int py=dp(small?10:14);
             tile.setPadding(dp(2),py,dp(2),py);
-            add(tile,StudyUI.icon(this,new int[]{StudyUI.CHAIR,StudyUI.BOLT,StudyUI.SHUFFLE}[i],ink),23,23,0,0);
+            add(tile,StudyUI.icon(this,new int[]{StudyUI.CHAIR,StudyUI.BOLT,StudyUI.SHUFFLE}[i],ink),24,24,0,0);
             TextView label=add(tile,text(new String[]{"指定座位","插座优选","随机空位"}[i],14,ink,selected),WRAP,WRAP,6,0);
             label.setGravity(Gravity.CENTER);
-            hit(tile,selected?0xffe5f5eb:0xfafffffc,18,selected?GREEN:0,()->{
+            hit(tile,selected?palette.soft:palette.surface,18,selected?palette.accent:0,()->{
                 if(!available){info("暂不支持",m==0?"这间自习室暂无离线座位表。请先查询空位，再从实时结果中指定。":"该自习室暂无插座参考数据，可以选择随机空位。");return;}
                 if(m==0){pickSeat();return;}
                 if(mode!=m){mode=m;persist();render();}
@@ -361,22 +383,36 @@ public class MainActivity extends Activity {
         if(mode==0) {
             add(body,btn("已选 "+seat+" 号     ·     更换座位",false,this::pickSeat),FULL,WRAP,10,0);
         } else {
-            String hint=mode==1?"优先匹配本室 "+room().power.size()+" 个插座参考位，位置以现场为准。":"从当前自习室的空位中随机选一个，确认后再预约。";
-            line(body,hint,13,MUTED,false,10);
+            String hint=mode==1?"优先匹配 "+room().power.size()+" 个插座参考位，以现场为准。":"从本室空位中随机挑选，确认后再预约。";
+            line(body,hint,13,palette.muted,false,10);
         }
         LinearLayout actions=add(body,row(),FULL,WRAP,small?15:23,0);
-        add(actions,btn(signed()?"查询空位":"登录并查询空位",true,()->guard(this::query)),0,WRAP,0,1.48f);
+        homeAction(actions,signed()?"查询空位":"登录并查询空位",StudyUI.SEARCH,true,()->guard(this::query));
         gap(actions,10);
-        add(actions,btn("定时预约",false,()->guard(this::bookLater)),0,WRAP,0,1);
+        homeAction(actions,"定时预约",StudyUI.CLOCK,false,()->guard(this::bookLater));
+    }
+    private void homeAction(LinearLayout parent,String title,int shape,boolean primary,Runnable action){
+        LinearLayout button=add(parent,row(),0,WRAP,0,primary?1.5f:1);
+        int color=primary?palette.onAccent:palette.ink;
+        button.setMinimumHeight(dp(54));
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(6),dp(9),dp(6),dp(9));
+        hit(button,primary?palette.accent:palette.surface,19,primary?0:palette.line,action);
+        if(getResources().getConfiguration().screenWidthDp>=350 && getResources().getConfiguration().fontScale<=1.1f) {
+            add(button,StudyUI.icon(this,shape,color),19,19,0,0);
+            gap(button,7);
+        }
+        TextView label=add(button,text(title,15,color,true),WRAP,WRAP,0,0);
+        label.setGravity(Gravity.CENTER);
     }
     void pickRoom() {
         ScrollView sw=new ScrollView(this);
         LinearLayout p=col();p.setPadding(dp(20),0,dp(20),dp(10));sw.addView(p);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("选择自习室").setView(sw).setNegativeButton("返回",null).create();
+        AlertDialog d=new AlertDialog.Builder(this,palette.dialog()).setTitle("选择自习室").setView(sw).setNegativeButton("返回",null).create();
         String last="";
         for(int i=0;i<list.size();i++) {
             int pos=i;Room r=list.get(i);
-            if(!r.building.equals(last)){line(p,r.building,14,GREEN,true,15);last=r.building;}
+            if(!r.building.equals(last)){line(p,r.building,14,palette.accent,true,15);last=r.building;}
             TextView v=opt(r.name+"   "+(r.numbers.isEmpty()?"在线查询":r.numbers.size()+" 座"),i==roomIndex,()->{
                 d.dismiss();
                 if(roomIndex!=pos){
@@ -387,11 +423,11 @@ public class MainActivity extends Activity {
             });
             add(p,v,FULL,WRAP,6,0);
         }
-        track(d);d.show();
+        d.show();track(d);
     }
     void grid(String title,String note,List<String> options,String focus,Consumer<String> action) {
         LinearLayout p=col();p.setPadding(dp(12),dp(10),dp(12),0);
-        line(p,note,13,MUTED,false,0).setPadding(dp(6),0,dp(6),dp(10));
+        line(p,note,13,palette.muted,false,0).setPadding(dp(6),0,dp(6),dp(10));
         GridView g=new GridView(this);
         int cols=getResources().getConfiguration().screenWidthDp<370?4:5;
         g.setNumColumns(cols);g.setVerticalSpacing(dp(6));g.setHorizontalSpacing(dp(6));
@@ -401,15 +437,28 @@ public class MainActivity extends Activity {
             @Override public long getItemId(int i){return i;}
             @Override public View getView(int i,View reuse,ViewGroup parent){
                 String s=getItem(i);
-                TextView t=text(s,14,s.equals(focus)?WHITE:INK,true);
+                TextView t=text(s,14,s.equals(focus)?palette.onAccent:palette.ink,true);
                 t.setGravity(Gravity.CENTER);
                 t.setLayoutParams(new AbsListView.LayoutParams(FULL,dp(48)));
-                t.setBackground(box(s.equals(focus)?GREEN:room().power.contains(s)?LIGHT:PAPER,10,0));
+                if(room().power.contains(s)) {
+                    t.setContentDescription(s+" 号，有插座参考");
+                    GradientDrawable marker=new GradientDrawable() {
+                        private final Paint dot=new Paint(Paint.ANTI_ALIAS_FLAG);
+                        @Override public void draw(Canvas canvas) {
+                            super.draw(canvas);
+                            dot.setColor(s.equals(focus)?palette.onAccent:palette.accent);
+                            canvas.drawCircle(getBounds().right-dp(7),dp(7),dp(2),dot);
+                        }
+                    };
+                    marker.setCornerRadius(dp(10));
+                    marker.setColor(s.equals(focus)?palette.accent:palette.soft);
+                    t.setBackground(marker);
+                } else t.setBackground(box(s.equals(focus)?palette.accent:palette.bg,10,0));
                 return t;
             }
         });
         add(p,g,FULL,Math.min(412,Math.max(128,getResources().getConfiguration().screenHeightDp-255)),0,0);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle(title).setView(p).setNegativeButton("返回",null).create();
+        AlertDialog d=new AlertDialog.Builder(this,palette.dialog()).setTitle(title).setView(p).setNegativeButton("返回",null).create();
         g.setOnItemClickListener((par,v,i,id)->{d.dismiss();action.accept(options.get(i));});
         showSeats(d);if(options.contains(focus))g.setSelection(options.indexOf(focus));
     }
@@ -417,6 +466,7 @@ public class MainActivity extends Activity {
         seatDialog=dialog;
         dialog.setOnDismissListener(d->{if(seatDialog==dialog)seatDialog=null;});
         dialog.show();
+        tintButtons(dialog);
     }
     void chooseSeat(String no) {
         seat=no;mode=0;persist();render();
@@ -463,7 +513,7 @@ public class MainActivity extends Activity {
     }
     void pickSeat() {pickSeat(seat);}
     void pickSeat(String focus) {
-        grid("选择座号",room().name+" · 离线座位表，空闲情况需查询"+(room().power.isEmpty()?"":"。浅绿为插座参考位"),
+        grid("选择座号",room().name+" · 离线座位表，空闲情况需查询"+(room().power.isEmpty()?"":"。带圆点的是插座参考位"),
              new ArrayList<>(room().numbers.keySet()),focus,this::chooseSeat);
     }
     void about() {
@@ -473,7 +523,7 @@ public class MainActivity extends Activity {
     void account(){
         String status=Session.expired(this)?"学校登录已失效。":"本机已保存加密登录凭据。";
         status+=Session.remember(this)?"已允许保留学校认证会话。":"未保留学校认证会话。";
-        track(new AlertDialog.Builder(this).setTitle("账号管理").setMessage(status+"\n\n退出会清除本机登录信息、定时任务和执行记录，不影响学校已有预约。")
+        track(new AlertDialog.Builder(this,palette.dialog()).setTitle("账号管理").setMessage(status+"\n\n退出会清除本机登录信息、定时任务和执行记录，不影响学校已有预约。")
                 .setPositiveButton("重新登录",(d,b)->login(null))
                 .setNeutralButton("退出登录",(d,b)->{
                     Session.clear(this);LoginActivity.forgetLogin();currentRevision=Session.revision(this);records=null;expiryShown=false;render();
@@ -484,13 +534,15 @@ public class MainActivity extends Activity {
         if(Session.stored(this)) msg+="\n\n重新登录成功后会清除本机已有任务和历史，请重新设置。取消登录会保留原有任务。";
         LinearLayout content=col();
         content.setPadding(dp(22),dp(10),dp(22),dp(8));
-        line(content,msg,14,INK,false,0);
+        line(content,msg,14,palette.ink,false,0);
         CheckBox remember=add(content,new CheckBox(this),FULL,WRAP,12,0);
         remember.setText("在这台手机上记住学校登录状态");
+        remember.setTextColor(palette.ink);
+        remember.setButtonTintList(ColorStateList.valueOf(palette.accent));
         remember.setChecked(Session.remember(this));
-        line(content,"仅限个人手机。学校会话有效时可减少重复输入，换账号请取消勾选。",13,MUTED,false,2);
+        line(content,"仅限个人手机。学校会话有效时可减少重复输入，换账号请取消勾选。",13,palette.muted,false,2);
         ScrollView view=new ScrollView(this);view.addView(content);
-        track(new AlertDialog.Builder(this).setTitle("学校登录").setView(view).setNegativeButton("取消",null)
+        track(new AlertDialog.Builder(this,palette.dialog()).setTitle("学校登录").setView(view).setNegativeButton("取消",null)
                 .setPositiveButton("前往登录",(d,b)->{
             afterLogin=next;
             startActivityForResult(new Intent(this,LoginActivity.class).putExtra("remember",remember.isChecked()),10);
@@ -529,9 +581,10 @@ public class MainActivity extends Activity {
         String revision=Session.revision(this);
         LinearLayout progress=row();
         progress.setPadding(dp(24),dp(27),dp(24),dp(27));
-        add(progress,new ProgressBar(this),30,30,0,0);gap(progress,16);
-        add(progress,text(name,16,INK,true),0,WRAP,0,1);
-        wait=new AlertDialog.Builder(this).setView(progress).setCancelable(false).show();
+        ProgressBar spinner=add(progress,new ProgressBar(this),30,30,0,0);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(palette.accent));gap(progress,16);
+        add(progress,text(name,16,palette.ink,true),0,WRAP,0,1);
+        wait=new AlertDialog.Builder(this,palette.dialog()).setView(progress).setCancelable(false).show();
         new Thread(()->{
             try{
                 T result=work.call();
@@ -572,7 +625,7 @@ public class MainActivity extends Activity {
         JSONObject p=bookPlan(day(),new String[]{"one","power","any"}[mode],seat);
         LocalDate now=today();
         if(offset==1) {
-            track(new AlertDialog.Builder(this).setTitle("哪天提交预约？").setMessage("目标为 "+day()+" 的座位，提交时间按北京时间计算。")
+            track(new AlertDialog.Builder(this,palette.dialog()).setTitle("哪天提交预约？").setMessage("目标为 "+day()+" 的座位，提交时间按北京时间计算。")
                 .setPositiveButton("今天提交",(d,b)->pickTime(p,now,19,20))
                 .setNeutralButton("明天提交",(d,b)->pickTime(p,now.plusDays(1),7,30)).setNegativeButton("返回",null).show());
         } else pickTime(p,now,7,30);
@@ -584,7 +637,7 @@ public class MainActivity extends Activity {
             List<Library.Seat> free=filter(r,Library.freeSeats(rows),method,wanted);
             if(free.isEmpty()){info("暂无匹配空位",date+"\n"+r.title()+"\n请换个日期、房间或选座方式。");return;}
             if(free.size()==1 || mode==0) {if(free.size()>1){info("座号有重复","请到学校系统核对。");return;}bookNow(free.get(0),date);return;}
-            track(new AlertDialog.Builder(this).setTitle("有 "+free.size()+" 个匹配空位").setMessage(date+"\n"+r.title()+"\n可随机挑选一个，也可手动选择座号。")
+            track(new AlertDialog.Builder(this,palette.dialog()).setTitle("有 "+free.size()+" 个匹配空位").setMessage(date+"\n"+r.title()+"\n可随机挑选一个，也可手动选择座号。")
                 .setPositiveButton("随机挑一个",(d,b)->bookNow(free.get(new Random().nextInt(free.size())),date))
                 .setNeutralButton("看图选座",(d,b)->liveMap(r,date,rows,method))
                 .setNegativeButton("返回",null).show());
@@ -601,7 +654,7 @@ public class MainActivity extends Activity {
     void submit(JSONObject p) {
         network("正在复核并提交…",()->Actions.execute(getApplicationContext(),p),message->{
             records=null;page=1;render();
-            track(new AlertDialog.Builder(this).setTitle(message).setMessage("请刷新预约记录核对状态。需要自动签到或签退时，可在对应预约上设置。")
+            track(new AlertDialog.Builder(this,palette.dialog()).setTitle(message).setMessage("请刷新预约记录核对状态。需要自动签到或签退时，可在对应预约上设置。")
                     .setPositiveButton("刷新记录",(d,b)->refresh(null)).setNegativeButton("稍后",null).show());
         });
     }
@@ -631,15 +684,16 @@ public class MainActivity extends Activity {
             p.setGravity(Gravity.CENTER_HORIZONTAL);
             ImageView study=add(p,new ImageView(this),184,136,10,0);
             study.setImageResource(R.drawable.study);
-            line(p,"登录后同步预约",21,INK,true,9).setGravity(Gravity.CENTER);
-            line(p,"在这里核对预约、签到和签退，也可以分别设置两项定时任务。",14,MUTED,false,12).setGravity(Gravity.CENTER);
+            study.setColorFilter(StudyUI.illustration(palette));
+            line(p,"登录后同步预约",21,palette.ink,true,9).setGravity(Gravity.CENTER);
+            line(p,"在这里核对预约、签到和签退，也可以分别设置两项定时任务。",14,palette.muted,false,12).setGravity(Gravity.CENTER);
             add(p,btn("学校登录",true,()->login(()->refresh(null))),FULL,WRAP,16,0);
             return;
         }
         add(body,btn("刷新预约记录",false,()->refresh(null)),FULL,WRAP,14,0);
-        if(records==null){line(body,"请刷新记录，查看学校最新状态。",14,MUTED,false,20);return;}
-        if(records.isEmpty()){line(body,"学校暂未返回预约记录。",14,MUTED,false,18);return;}
-        line(body,"请在要操作的预约下点击按钮。签到仅限当天。",13,MUTED,false,12);
+        if(records==null){line(body,"请刷新记录，查看学校最新状态。",14,palette.muted,false,20);return;}
+        if(records.isEmpty()){line(body,"学校暂未返回预约记录。",14,palette.muted,false,18);return;}
+        line(body,"请在要操作的预约下点击按钮。签到仅限当天。",13,palette.muted,false,12);
         List<Library.Record> copy=new ArrayList<>(records);
         String currentDay=today().toString();
         copy.sort(Comparator.comparingInt(x->recordOrder(x,currentDay)));
@@ -648,23 +702,23 @@ public class MainActivity extends Activity {
             int order=recordOrder(r,currentDay);
             if(order==3 && i++>=10)break;
             LinearLayout p=card(body,14);
-            line(p,(r.day.isEmpty()?"日期待核对":r.day)+"    "+r.status,14,GREEN,true,0);
-            line(p,(r.room.isEmpty()?"房间待核对":r.room)+(r.no.isEmpty()?"":"  ·  "+r.no+" 号"),17,INK,true,8);
+            line(p,(r.day.isEmpty()?"日期待核对":r.day)+"    "+r.status,14,palette.accent,true,0);
+            line(p,(r.room.isEmpty()?"房间待核对":r.room)+(r.no.isEmpty()?"":"  ·  "+r.no+" 号"),17,palette.ink,true,8);
             if(order==3) continue;
             if(!r.complete()) {
-                line(p,"无法确认"+r.missing()+"。请刷新预约记录，仍有缺项时请到学校系统核对。",13,ORANGE,false,8);
+                line(p,"无法确认"+r.missing()+"。请刷新预约记录，仍有缺项时请到学校系统核对。",13,palette.warn,false,8);
                 continue;
             }
             boolean in=r.pending();
             JSONObject target=actionPlan(r,in);
-            line(p,"预约编号  "+r.id,13,MUTED,false,5);
+            line(p,"预约编号  "+r.id,13,palette.muted,false,5);
             if(currentDay.equals(r.day)){
                 String label=in?"签到":"签退";
                 add(p,btn("手动"+label+"  ·  "+r.no+" 号",true,()->confirm("确认给 "+r.no+" 号"+label+"？",
                     "日期　"+r.day+"\n房间　"+r.room+"\n座号　"+r.no+" 号\n预约编号　"+r.id+"\n\n"+
                     (in?"请确认本人已到馆。原项目按账号签到，复核后只有这条预约符合条件时才会提交。":"签退会释放座位，确认已离开后再操作。"),"确认"+label,()->submit(target))),FULL,WRAP,12,0);
             } else if(in) {
-                line(p,"到预约当天才可手动签到。",13,MUTED,false,8);
+                line(p,"到预约当天才可手动签到。",13,palette.muted,false,8);
             }
             if(in) toggle(p,r,true);
             toggle(p,r,false);
@@ -674,10 +728,16 @@ public class MainActivity extends Activity {
         for(JSONObject p:Plans.pending(this))if(kind.equals(p.optString("kind")))return p;
         return null;
     }
+    void tintSwitch(Switch s){
+        int[][] states={{android.R.attr.state_checked},{}};
+        s.setThumbTintList(new ColorStateList(states,new int[]{palette.accent,palette.muted}));
+        s.setTrackTintList(new ColorStateList(states,new int[]{
+                Palette.mix(palette.surface,palette.accent,.45f),palette.line}));
+    }
     void toggle(LinearLayout p,Library.Record r,boolean in) {
         JSONObject x=pending(in?"in":"out");
         boolean on=x!=null && r.id.equals(x.optString("id")) && r.day.equals(x.optString("day"));
-        Switch s=new Switch(this);s.setTextColor(INK);s.setTextSize(15);
+        Switch s=new Switch(this);s.setTextColor(palette.ink);s.setTextSize(15);
         String label=in?"自动签到":"自动签退";
         s.setText(on?getString(R.string.pending_name,label,stamp(x.optLong("at"))):label);
         s.setChecked(on);
@@ -687,7 +747,7 @@ public class MainActivity extends Activity {
             if(x!=null){info("已有同类任务","请先到“定时任务”取消其他预约上的同类任务。");return;}
             pickTime(actionPlan(r,in),LocalDate.parse(r.day),in?8:21,in?0:30);
         });
-        s.setMinHeight(dp(54));add(p,s,FULL,WRAP,4,0);
+        tintSwitch(s);s.setMinHeight(dp(54));add(p,s,FULL,WRAP,4,0);
     }
     void pickTime(JSONObject p,LocalDate date,int hour,int minute) {
         LocalDateTime now=LocalDateTime.now(ZONE);
@@ -736,20 +796,20 @@ public class MainActivity extends Activity {
             if(i>0)rule(p,6);
             JSONObject x=pending(KINDS[i]);int k=i;
             LinearLayout item=add(p,row(),FULL,WRAP,6,0);
-            add(item,StudyUI.icon(this,new int[]{StudyUI.CALENDAR,StudyUI.CHAIR,StudyUI.CLOCK}[i],GREEN),21,21,0,0);
+            add(item,StudyUI.icon(this,new int[]{StudyUI.CALENDAR,StudyUI.CHAIR,StudyUI.CLOCK}[i],palette.accent),21,21,0,0);
             gap(item,10);
-            add(item,text(TASKS[i],16,INK,true),0,WRAP,0,1);
-            TextView action=text(x==null?(i==0?"去选座  ›":"选预约  ›"):"取消任务",14,x==null?GREEN:ORANGE,true);
+            add(item,text(TASKS[i],16,palette.ink,true),0,WRAP,0,1);
+            TextView action=text(x==null?(i==0?"去选座  ›":"选预约  ›"):"取消任务",14,x==null?palette.accent:palette.warn,true);
             add(item,action,WRAP,48,0,0);
             hit(item,0,10,0,()->{if(x!=null)cancel(x);else go(k==0?0:1);});
             if(x!=null) {
-                line(p,stamp(x.optLong("at"))+" 执行",15,GREEN,true,0);
-                line(p,x.optString("title")+"\n预约日期 "+x.optString("day"),13,MUTED,false,5);
+                line(p,stamp(x.optLong("at"))+" 执行",15,palette.accent,true,0);
+                line(p,x.optString("title")+"\n预约日期 "+x.optString("day"),13,palette.muted,false,5);
             }
         }
-        line(body,"自动签到和签退默认关闭，需在具体预约下设置。登录失效或执行延迟超过 90 秒会停止，请核对结果并遵守到馆要求。",13,MUTED,false,14);
+        line(body,"自动签到和签退默认关闭，需在具体预约下设置。登录失效或执行延迟超过 90 秒会停止，请核对结果并遵守到馆要求。",13,palette.muted,false,14);
         if(!Plans.notifications(this)) {
-            line(body,"通知已关闭，后台发现登录过期时，手机无法提醒你。",13,ORANGE,false,10);
+            line(body,"通知已关闭，后台发现登录过期时，手机无法提醒你。",13,palette.warn,false,10);
             add(body,btn("打开通知设置",false,()->{
                 try{startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));}
@@ -761,15 +821,15 @@ public class MainActivity extends Activity {
                 try{startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}
                 catch(Exception e){info("请到系统设置开启","在应用的特殊权限中允许闹钟和提醒。");}
             }),FULL,WRAP,13,0);
-            line(body,"当前闹钟可能延迟。开启后也请允许后台运行，避免省电限制。",13,ORANGE,false,8);
-        }else line(body,"已允许精确闹钟，请保持联网并允许后台运行。",13,GREEN,true,12);
+            line(body,"当前闹钟可能延迟。开启后也请允许后台运行，避免省电限制。",13,palette.warn,false,8);
+        }else line(body,"已允许精确闹钟，请保持联网并允许后台运行。",13,palette.accent,true,12);
         headline("执行记录");
         List<String> log=Plans.history(this);
         if(log.isEmpty()){
             LinearLayout empty=card(body,10);
-            line(empty,"还没有执行记录",15,INK,true,0);
-            line(empty,"定时任务的执行时间和结果会显示在这里。",13,MUTED,false,6);
+            line(empty,"还没有执行记录",15,palette.ink,true,0);
+            line(empty,"定时任务的执行时间和结果会显示在这里。",13,palette.muted,false,6);
         }
-        for(String s:log)line(card(body,10),s,14,INK,false,0);
+        for(String s:log)line(card(body,10),s,14,palette.ink,false,0);
     }
 }

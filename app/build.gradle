@@ -16,8 +16,8 @@ android {
     buildTypes {
         debug {
             // Hosted runners have disposable debug certificates. Allow side-by-side installation.
-            applicationIdSuffix = project.hasProperty('separatePreview') ? '.preview2' : '.dev'
-            versionNameSuffix '-preview.2'
+            applicationIdSuffix = project.hasProperty('separatePreview') ? '.preview3' : '.dev'
+            versionNameSuffix '-preview.3'
         }
         release { minifyEnabled false }
     }

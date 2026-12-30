@@ -5,6 +5,7 @@ import android.animation.ValueAnimator;
 import android.view.animation.DecelerateInterpolator;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -15,8 +16,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 final class SeatMapView extends View {
-    static final int OFFLINE = 0xffd6eaff, FREE = 0xff6ad3aa, DISABLED = 0xffe5ebe8,
-            POWER = 0xffe99a0c, SELECTED = 0xff08644f;
+    enum Symbol { SEAT, UNAVAILABLE, POWER, SELECTED }
     static final float ASPECT = 1.8f;
 
     static final class Spot {
@@ -39,8 +39,12 @@ final class SeatMapView extends View {
 
     private final Spot[] seats;
     private final boolean live;
+    private final Palette palette;
+    private final int seatFace, seatEdge, unavailableFace;
     private final Consumer<Spot> onPick;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path bolt = new Path();
     private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final GestureDetector gestures;
     private final ScaleGestureDetector pinch;
@@ -49,15 +53,21 @@ final class SeatMapView extends View {
     private Spot selected;
     private ValueAnimator camera;
 
-    SeatMapView(Context c, List<Spot> points, boolean live, String initialSeat, Consumer<Spot> onPick) {
+    SeatMapView(Context c, Palette palette, List<Spot> points, boolean live,
+                String initialSeat, Consumer<Spot> onPick) {
         super(c);
         this.live = live;
+        this.palette = palette;
+        seatFace = live && !palette.mono ? Palette.mix(palette.surface, palette.accent, .09f) : palette.surface;
+        seatEdge = live ? palette.accent : Palette.mix(palette.surface, palette.ink, .76f);
+        unavailableFace = Palette.mix(palette.surface, palette.ink, palette.dark ? .15f : .10f);
         this.onPick = onPick;
         seats = points.toArray(new Spot[0]);
         density = getResources().getDisplayMetrics().density;
+        stroke.setStrokeCap(Paint.Cap.ROUND);
         label.setTextAlign(Paint.Align.CENTER);
         label.setTypeface(Typeface.DEFAULT_BOLD);
-        setBackgroundColor(0xfffcfdfc);
+        setBackgroundColor(palette.surface);
         setClickable(true);
         setFocusable(true);
 
@@ -235,41 +245,88 @@ final class SeatMapView extends View {
     }
 
     private void drawSeat(Canvas canvas, Spot s, float size) {
-        float cx = x(s), cy = y(s), r = size * .5f;
+        float cx = x(s), cy = y(s);
         if (cx < -size || cy < -size || cx > getWidth() + size || cy > getHeight() + size) return;
         boolean active = s == selected;
         boolean numbers = size >= dp(22);
-        float radius = Math.min(dp(11), size * .25f);
-        float edge = Math.min(size * .12f, dp(.9f));
-        int color = !s.enabled ? DISABLED : active ? SELECTED : live ? FREE : OFFLINE;
-        if (active) {
-            float outer = r + Math.min(dp(3), size * .095f);
-            fill.setColor(SELECTED);
-            canvas.drawRoundRect(cx - outer, cy - outer, cx + outer, cy + outer,
-                    radius + outer - r, radius + outer - r, fill);
-        }
-        fill.setColor(active ? 0xffffffff : !s.enabled ? 0xffd1dbd7 : live ? 0xff30a47d : 0xff99bfe1);
-        canvas.drawRoundRect(cx - r, cy - r, cx + r, cy + r, radius, radius, fill);
-        r -= edge;
-        fill.setColor(color);
-        canvas.drawRoundRect(cx - r, cy - r, cx + r, cy + r, radius - edge, radius - edge, fill);
         if (numbers) {
             label.setTextSize(Math.min(dp(17), size * .42f));
             float width = label.measureText(s.no);
             if (width > size * .84f) label.setTextSize(label.getTextSize() * size * .84f / width);
-            if (label.getTextSize() >= dp(9)) {
-                float baseline = -(label.ascent() + label.descent()) / 2;
-                label.setColor(active && s.enabled ? 0xffffffff : !s.enabled ? 0xff596b65 : 0xff123d36);
-                canvas.drawText(s.no, cx, cy + baseline, label);
-            }
+            numbers = label.getTextSize() >= dp(9);
+        }
+        drawMarker(canvas, cx, cy, size, s.enabled, active, numbers);
+        if (numbers) {
+            float baseline = -(label.ascent() + label.descent()) / 2;
+            label.setColor(active && s.enabled ? palette.onAccent : palette.ink);
+            canvas.drawText(s.no, cx, cy + baseline, label);
         }
         if (s.power) {
-            float shift = size * (numbers ? .36f : .3f);
-            float dot = Math.min(dp(6), size * (numbers ? .105f : .18f));
-            fill.setColor(0xffffffff);
-            canvas.drawCircle(cx + shift, cy - shift, dot + edge * .8f, fill);
-            fill.setColor(POWER);
-            canvas.drawCircle(cx + shift, cy - shift, dot, fill);
+            float shift = size * (numbers ? .41f : .35f);
+            float dot = Math.min(dp(7), size * (numbers ? .15f : .19f));
+            drawPower(canvas, cx + shift, cy - shift, dot);
+        }
+    }
+
+    // The legend uses exactly the same symbols as the map, including in monochrome.
+    View legend(Symbol symbol) {
+        return new View(getContext()) {
+            @Override protected void onDraw(Canvas c) {
+                float x = getWidth() / 2f, y = getHeight() / 2f;
+                float size = Math.min(getWidth(), getHeight()) * .82f;
+                if (symbol == Symbol.POWER) drawPower(c, x, y, size / 2f);
+                else drawMarker(c, x, y, size, symbol != Symbol.UNAVAILABLE, symbol == Symbol.SELECTED, false);
+            }
+        };
+    }
+
+    private void drawMarker(Canvas c, float x, float y, float size, boolean enabled,
+                            boolean active, boolean numbered) {
+        float r = size / 2f, radius = Math.min(dp(10), size * .23f);
+        float edge = Math.min(size * .15f, dp(1.35f));
+        if (active) {
+            float extra = Math.min(dp(3), size * .095f);
+            fill.setColor(palette.accent);
+            c.drawRoundRect(x-r-extra, y-r-extra, x+r+extra, y+r+extra,
+                    radius+extra, radius+extra, fill);
+        }
+        fill.setColor(active ? palette.surface : enabled ? seatEdge : unavailableFace);
+        c.drawRoundRect(x-r, y-r, x+r, y+r, radius, radius, fill);
+        r -= edge;
+        fill.setColor(!enabled ? unavailableFace : active ? palette.accent : seatFace);
+        c.drawRoundRect(x-r, y-r, x+r, y+r, radius-edge, radius-edge, fill);
+
+        // Keep the number readable by moving the cross or check below it when zoomed in.
+        if (enabled && !active) return;
+        float dy = numbered ? size * .30f : 0;
+        float h = size * (numbered ? .075f : .185f);
+        stroke.setStrokeWidth(Math.min(dp(2.4f), h * .73f));
+        stroke.setColor(enabled ? palette.onAccent : palette.muted);
+        if (enabled) {
+            c.drawLine(x-h, y+dy, x-h*.28f, y+dy+h*.65f, stroke);
+            c.drawLine(x-h*.28f, y+dy+h*.65f, x+h, y+dy-h*.72f, stroke);
+        } else {
+            c.drawLine(x-h, y+dy-h, x+h, y+dy+h, stroke);
+            c.drawLine(x-h, y+dy+h, x+h, y+dy-h, stroke);
+        }
+    }
+
+    private void drawPower(Canvas c, float x, float y, float r) {
+        fill.setColor(palette.surface);
+        c.drawCircle(x, y, r + Math.min(dp(1), r * .24f), fill);
+        fill.setColor(palette.ink);
+        c.drawCircle(x, y, r, fill);
+        if (r >= dp(4)) {
+            bolt.reset();
+            bolt.moveTo(x + r * .22f, y - r * .74f);
+            bolt.lineTo(x - r * .50f, y + r * .10f);
+            bolt.lineTo(x - r * .08f, y + r * .10f);
+            bolt.lineTo(x - r * .22f, y + r * .74f);
+            bolt.lineTo(x + r * .50f, y - r * .10f);
+            bolt.lineTo(x + r * .08f, y - r * .10f);
+            bolt.close();
+            fill.setColor(palette.surface);
+            c.drawPath(bolt, fill);
         }
     }
 

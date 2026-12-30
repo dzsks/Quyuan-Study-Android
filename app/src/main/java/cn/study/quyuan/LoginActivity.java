@@ -2,7 +2,6 @@ package cn.study.quyuan;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -32,7 +31,10 @@ public class LoginActivity extends Activity {
     private boolean handled, remember, completed;
 
     @Override public void onCreate(Bundle saved) {
+        Palette palette=Palette.read(this);
+        setTheme(palette.style());
         super.onCreate(saved);
+        palette.bars(getWindow());
         owner = attempt;
         originalRevision = Session.revision(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -40,12 +42,14 @@ public class LoginActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackgroundColor(palette.bg);
         Button back = new Button(this,null,android.R.attr.borderlessButtonStyle);
         back.setText("返回");
+        back.setTextColor(palette.accent);
         back.setOnClickListener(v -> finish());
         top.addView(back);
         label = new TextView(this);
-        label.setTextColor(Color.rgb(10,83,64));
+        label.setTextColor(palette.ink);
         label.setText(R.string.school_auth);
         top.addView(label);
         root.addView(top);

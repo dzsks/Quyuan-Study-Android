@@ -15,8 +15,9 @@
 - **预约日期**　启动时默认选中今天。手动选择明天后，在同一天切换页面、暂离应用或旋转屏幕会保留选择。跨过北京时间零点会回到今天，并关闭旧的确认窗口。已设任务按原定日期执行。
 - **登录提醒**　应用在前台时会通过只读查询检查登录状态，同一进程内两次主动检查至少间隔 5 分钟。后台任务执行时也会检查。确认失效后显示弹窗和常驻提示，后台任务失败会留下执行记录，并在通知已开启时提醒。断网、网络超时和额外核验不会直接判定为掉线。
 - **减少重复登录**　登录时可自愿勾选「在这台手机上记住学校登录状态」，允许本机 WebView 保留统一认证的 Cookie。会话是否有效由学校决定。仅建议在个人手机开启。更换账号请取消勾选，退出登录会清除本机登录信息。取消或未完成登录会保留原定时任务，丢弃本次认证页会话。重新登录成功后请重新设置任务。
+- **外观设置**　默认黑白，明暗跟随系统。点右上角的半黑半白圆形按钮，可以固定为浅色或深色，也可以切换黑白、松青、靛蓝、藤紫和玫瑰五种配色。背景纹样单独开关，更改立即生效并保存在本机。「恢复默认」只重置外观。「使用说明与来源」在面板底部。
 - **界面与动效**　首页的缩略图使用当前房间的离线坐标，点图可放大。切换日期、页面和座位图缩放时有短过渡，关闭系统动画后直接显示结果。
-- **座位分布图**　在「选座」中选好日期和自习室，点「座位分布图」。蓝色表示离线位置，金点是插座参考。双指缩放或双击，拖动查看，点选座位核对座号。点「查实时空位」后，绿色表示查询时可选，灰色表示不可选。点「核对预约」还有一次确认，提交前会重新查询。
+- **座位分布图**　在「选座」中选好日期和自习室，点「座位分布图」。离线图只表示位置，座位右上角的点或闪电表示插座参考位。双指缩放或双击，拖动查看，点选座位核对座号。点「查实时空位」后，空心框表示可选，叉号表示不可选，勾号表示已选。点「核对预约」还有一次确认，提交前会重新查询。
 - **覆盖范围**　内置 15 间自习室共 1,872 个座位的位置，来自上游的座位坐标。另 4 间依赖实时返回的位置数据。缺少可靠布局时使用座号列表，现场布局和可用状态以学校为准。
 
 ## v1.0.1 界面预览
@@ -65,13 +66,13 @@
 bash gradlew :app:assembleDebug
 ```
 
-调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，桌面名称为「曲园自习·预览」。正式包名为 `cn.study.quyuan`，调试包名带 `.dev` 后缀。发布请在 Android Studio 中选择 Generate Signed App Bundle or APK，并妥善保留自己的签名密钥。不同证书签出的安装包无法直接覆盖升级。
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，桌面名称为「曲园自习·预览3」。正式包名为 `cn.study.quyuan`，调试包名带 `.dev` 后缀。发布请在 Android Studio 中选择 Generate Signed App Bundle or APK，并妥善保留自己的签名密钥。不同证书签出的安装包无法直接覆盖升级。
 
 ### GitHub Actions
 
 在 Actions 页打开 **Build Android APK**，选择 **Run workflow**。构建完成后从 Artifacts 下载 `quyuan-debug-apk`。工作流只生成调试包，不连接学校、不操作账号、不创建 Release。不同运行可能使用不同调试证书。
 
-本次独立预览包使用 `bash gradlew -PseparatePreview :app:assembleDebug` 构建，包名为 `cn.study.quyuan.preview2`。它可与正式版、之前的 `.dev` 调试版共存，各自管理登录和定时任务。安装后请核对旧应用的任务，避免在多个版本中重复设置。
+本次独立预览包使用 `bash gradlew -PseparatePreview :app:assembleDebug` 构建，包名为 `cn.study.quyuan.preview3`。它可与正式版、之前的 `.dev` 和 `.preview2` 调试版共存，各自管理登录和定时任务。安装后请核对旧应用的任务，避免在多个版本中重复设置。
 
 ## 维护
 
@@ -80,6 +81,7 @@ bash gradlew :app:assembleDebug
 | `app/src/main/java/cn/study/quyuan/MainActivity.java` | 选座、预约记录、操作确认和定时设置 |
 | `LoginActivity.java`、`Session.java` | 学校登录和本机凭据保护 |
 | `Library.java`、`Actions.java` | 接口适配、实时空位与预约复核 |
+| `Appearance.java`、`Palette.java`、`StudyUI.java` | 外观设置、明暗配色、图标和动效 |
 | `SeatMap.java`、`SeatMapView.java` | 布局与空位匹配、画图和点选 |
 | `Plans.java`、`PlanReceiver.java` | 闹钟、后台任务和结果通知 |
 | `app/src/main/assets/rooms.json` | 随包提供的座位目录 |

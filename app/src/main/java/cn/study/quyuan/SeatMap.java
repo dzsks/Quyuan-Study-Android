@@ -2,7 +2,6 @@ package cn.study.quyuan;
 
 import android.app.Dialog;
 import android.view.Gravity;
-import android.view.View;
 import android.view.Window;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -17,7 +16,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import static cn.study.quyuan.Actions.normalize;
-import static cn.study.quyuan.MainActivity.*;
+import static cn.study.quyuan.MainActivity.FULL;
+import static cn.study.quyuan.MainActivity.WRAP;
 import static cn.study.quyuan.SeatMapView.*;
 
 /** A tap previews a seat. Only the separate action button leaves the map. */
@@ -85,12 +85,11 @@ final class SeatMap {
         return true;
     }
 
-    private static void key(MainActivity a, LinearLayout p, int color, String label) {
-        View dot=a.add(p,new View(a),10,10,0,0);
-        dot.setBackground(a.box(color,5,0));
-        a.gap(p,4);
-        a.add(p,a.text(label,12,INK,false),WRAP,WRAP,0,0);
-        a.gap(p,8);
+    private static void key(MainActivity a, LinearLayout p, SeatMapView map, Symbol symbol, String label) {
+        if(p.getChildCount()>0)a.gap(p,12);
+        a.add(p,map.legend(symbol),17,17,0,0);
+        a.gap(p,3);
+        a.add(p,a.text(label,12,a.palette.ink,false),WRAP,WRAP,0,0);
     }
 
     static void show(MainActivity a, Actions.Room room, String date, List<Spot> points,
@@ -103,38 +102,33 @@ final class SeatMap {
             return;
         }
         Spot[] candidate={null};
+        Palette palette=a.palette;
         boolean shortScreen=a.getResources().getConfiguration().screenHeightDp<490;
         int width=a.getResources().getConfiguration().screenWidthDp;
         boolean sidebar=shortScreen && width>=480;
-        Dialog dialog=new Dialog(a,R.style.AppTheme);
+        Dialog dialog=new Dialog(a,palette.style());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root=a.col();
         root.setClipToPadding(false);
-        root.setBackground(new StudyUI.Paper(a));
+        root.setBackgroundColor(palette.bg);
         int pad=a.dp(shortScreen || width<360?9:14);
         root.setPadding(pad,0,pad,shortScreen?0:pad);
         LinearLayout bar=a.add(root,a.row(),FULL,WRAP,0,0);
-        TextView back=a.add(bar,a.text("‹ 返回",15,GREEN,true),56,48,0,0);
+        TextView back=a.add(bar,a.text("‹ 返回",15,palette.accent,true),56,48,0,0);
         a.hit(back,0,10,0,dialog::dismiss);
-        TextView title=a.add(bar,a.text(room.name,17,INK,true),0,WRAP,0,1);
+        TextView title=a.add(bar,a.text(room.name,17,palette.ink,true),0,WRAP,0,1);
         title.setGravity(Gravity.CENTER);
-        TextView list=a.add(bar,a.text("列表",15,GREEN,true),56,48,0,0);
+        TextView list=a.add(bar,a.text("列表",15,palette.accent,true),56,48,0,0);
         list.setGravity(Gravity.CENTER);
         a.hit(list,0,10,0,()->{
             dialog.dismiss();
             numbers.accept(candidate[0]==null?"":candidate[0].no);
         });
         String mode=live?liveSummary:"离线图 · 空闲待查";
-        TextView subtitle=a.line(root,room.building+"  ·  "+date+"  ·  "+mode,13,MUTED,false,0);
+        TextView subtitle=a.line(root,room.building+"  ·  "+date+"  ·  "+mode,13,palette.muted,false,0);
         subtitle.setGravity(Gravity.CENTER);
-        LinearLayout legend=a.add(root,a.row(),FULL,WRAP,shortScreen?3:13,0);
-        legend.setGravity(Gravity.CENTER);
-        key(a,legend,live?FREE:OFFLINE,live?"空闲":"座位");
-        if(live)key(a,legend,DISABLED,"不可选");
-        if(!room.power.isEmpty())key(a,legend,POWER,"插座参考");
-        key(a,legend,SELECTED,"选中");
 
-        TextView status=a.text("点选座位查看座号",14,INK,true);
+        TextView status=a.text("点选座位查看座号",14,palette.ink,true);
         status.setGravity(Gravity.CENTER);
         TextView action=a.btn(live?"核对预约":"选用座号",true,()->{
             Spot s=candidate[0];
@@ -152,8 +146,22 @@ final class SeatMap {
             action.setAlpha(s.enabled?1f:.45f);
             action.setText(!s.enabled?"不可选":live?"核对预约":"选用 "+s.no+" 号");
         };
-        SeatMapView map=new SeatMapView(a,points,live,focus,preview);
+        SeatMapView map=new SeatMapView(a,palette,points,live,focus,preview);
         for(Spot s:points)if(s.no.equals(focus))preview.accept(s);
+        LinearLayout legend=a.add(root,a.row(),FULL,WRAP,shortScreen?4:13,0);
+        legend.setGravity(Gravity.CENTER);
+        key(a,legend,map,Symbol.SEAT,live?"空闲":"座位");
+        if(live)key(a,legend,map,Symbol.UNAVAILABLE,"不可选");
+        boolean power=!room.power.isEmpty();
+        float fontScale=a.getResources().getConfiguration().fontScale;
+        int count=2+(live?1:0)+(power?1:0);
+        int characters=4+(live?3:0)+(power?4:0);
+        if(count>2 && a.dp(count*32-12+Math.round(12*characters*fontScale))+2*pad>a.dp(width)) {
+            legend=a.add(root,a.row(),FULL,WRAP,5,0);
+            legend.setGravity(Gravity.CENTER);
+        }
+        if(power)key(a,legend,map,Symbol.POWER,"插座参考");
+        key(a,legend,map,Symbol.SELECTED,"选中");
         LinearLayout controls=root;
         if(sidebar) {
             LinearLayout area=a.add(root,a.row(),FULL,0,5,1);
@@ -165,8 +173,7 @@ final class SeatMap {
         } else {
             a.add(root,map,FULL,0,shortScreen?3:12,1);
         }
-        map.setBackground(a.box(WHITE,22,0));
-        map.setElevation(a.dp(2));
+        map.setBackground(a.box(palette.surface,20,palette.line));
         map.setClipToOutline(true);
         LinearLayout tools=a.add(controls,a.row(),FULL,WRAP,shortScreen?0:8,0);
         a.add(tools,a.opt("－",false,()->map.zoom(.6f)),50,WRAP,0,0)
@@ -189,7 +196,7 @@ final class SeatMap {
             a.add(tools,reload,0,WRAP,0,1.7f);
         }
         if(!shortScreen) {
-            TextView tip=a.line(root,"双指缩放，拖动查看。点选后可核对座号。",12,MUTED,false,9);
+            TextView tip=a.line(root,"双指缩放，拖动查看。点选后可核对座号。",12,palette.muted,false,9);
             tip.setGravity(Gravity.CENTER);
         }
         if(!sidebar) {
@@ -202,6 +209,9 @@ final class SeatMap {
         a.showSeats(dialog);
         StudyUI.enter(map,0,a.dp(10));
         Window window=dialog.getWindow();
-        if(window!=null)window.setLayout(FULL,FULL);
+        if(window!=null){
+            window.setLayout(FULL,FULL);
+            palette.bars(window);
+        }
     }
 }
