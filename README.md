@@ -73,7 +73,20 @@ bash gradlew :app:assembleDebug
 
 ### GitHub Actions
 
-在 Actions 页打开 **Build Android APK**，选择 **Run workflow**。构建完成后从 Artifacts 下载 `quyuan-debug-apk`。工作流只生成调试包，不连接学校、不操作账号、不创建 Release。不同运行可能使用不同调试证书。
+**正式发布**　使用手机浏览器打开 [正式版签名与发布](https://github.com/dzsks/Quyuan-Study-Android/actions/workflows/release.yml)，点「Run workflow」，选择 `main`，勾选「签名并发布正式版」后运行。取消勾选只检查构建，不使用签名库。推送代码、拉取请求、普通调试构建均不会自动发布。
+
+首次配置只需要在保存原签名库的 Windows 电脑上操作一次。
+
+1. 安装 JDK 17 和 [GitHub CLI](https://cli.github.com/)，以仓库管理员账号运行 `gh auth login` 登录 github.com。下载最新 main 分支源码，解压后打开 `tools` 目录。
+2. 运行 `setup-signing.cmd`，选择 v1.0.1 的单密钥签名库。按提示在本机输入别名和密码。工具将核对旧版公开证书。签名库必须只有本应用的原签名条目，大小不超过 36 KiB。
+3. 确认后，工具会限制 `production` 环境只允许 `main` 分支部署，并使用 GitHub CLI 加密写入四项环境机密。如果已有其他保护策略，工具会保留并检查它们，无法确认时停止。配置成功不会立即发布。原签名库仍需妥善离线备份。切勿将签名文件、密码或 Base64 文本提交到仓库或发到聊天中。
+4. 用手机运行上方流程。首次使用已有 v1.1.0 草稿，保留说明，签名及附件验证通过后才公开。以后应用源码改变且未手动升版时，会自动递增补丁版本和 versionCode，并在签名验证通过后将版本写回 main。仅文档或工作流变更不会重复发布已发布的版本。
+
+环境机密为 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。只有独立的签名作业使用它们。该作业不检出项目、不运行 Gradle。GitHub 托管的运行器在签名时能使用原密钥，请限制 main 的写入权限，并在发布前审查工作流变更。正式包必须使用 `cn.study.quyuan`，且签名证书 SHA-256 必须与 v1.0.1 的 `92b268c5b4e649c890d52e673b5c3bb4df7be37f442bd92bfb56365d191e6bee` 一致。
+
+若版本已写回或 main 有更新，请从最新 main 发起新运行。流程不会覆盖历史标签或不同的草稿附件。如上传后发布失败，请先核对草稿中的 APK 和摘要。
+
+**调试构建**　在 [Build Android APK](https://github.com/dzsks/Quyuan-Study-Android/actions/workflows/android.yml) 选择「Run workflow」。从 Artifacts 下载 `quyuan-debug-apk`。调试构建不使用正式签名，不创建 Release。不同运行可能使用不同调试证书。
 
 本次独立预览包使用 `bash gradlew -PseparatePreview :app:assembleDebug` 构建，包名为 `cn.study.quyuan.preview4`。它可与正式版、之前的 `.dev`、`.preview2` 和 `.preview3` 调试版共存，各自管理登录和定时任务。安装后请核对旧应用的任务，避免在多个版本中重复设置。
 
