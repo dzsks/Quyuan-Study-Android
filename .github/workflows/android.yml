@@ -24,25 +24,7 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
       - name: Build debug APK
-        run: bash gradlew --no-daemon -PseparatePreview :app:assembleDebug
-      - uses: actions/upload-artifact@v7
-        with:
-          name: quyuan-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Check one reservation cancellation against in-memory responses on offline Android 14
-        timeout-minutes: 18
-        shell: bash
         run: |
-          set -euo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          export ANDROID_SERIAL=emulator-5554
-          export ANDROID_USER_HOME="$HOME/.android"
-          export ANDROID_EMULATOR_HOME="$HOME/.android"
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
           mkdir -p app/src/androidTest/java/cn/study/quyuan
           cat >app/src/androidTest/java/cn/study/quyuan/CancelSmoke.java <<'JAVA'
           package cn.study.quyuan;
@@ -102,7 +84,30 @@ jobs:
           }
           JAVA
           sed -i '/^    defaultConfig {/a\        testInstrumentationRunner "cn.study.quyuan.CancelSmoke"' app/build.gradle
-          bash gradlew --no-daemon -PseparatePreview :app:assembleDebugAndroidTest
+          bash gradlew --no-daemon -PseparatePreview :app:assembleDebug :app:assembleDebugAndroidTest
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          "$signer" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep "certificate SHA-256 digest" >"$RUNNER_TEMP/app.cert"
+          "$signer" verify --print-certs app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep "certificate SHA-256 digest" >"$RUNNER_TEMP/test.cert"
+          cat "$RUNNER_TEMP/app.cert"
+          test -s "$RUNNER_TEMP/app.cert" && cmp "$RUNNER_TEMP/app.cert" "$RUNNER_TEMP/test.cert"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quyuan-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Check one reservation cancellation against in-memory responses on offline Android 14
+        timeout-minutes: 18
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-34;google_apis;x86_64'
           mkdir -p "$RUNNER_TEMP/quyuan-ui"
           test -c /dev/kvm
@@ -124,7 +129,7 @@ jobs:
             -no-snapshot -gpu swiftshader \
             -timezone Asia/Shanghai -cores 2 -memory 2048 >"$log" 2>&1 &
           emulator_pid=$!
-          trap 'if (( $? != 0 )); then tail -30 "$log"; timeout 8s adb logcat -b crash -d | tail -40; timeout 8s adb exec-out screencap -p >"$RUNNER_TEMP/quyuan-ui/failure.png" || true; fi; timeout 8s adb emu kill >/dev/null 2>&1 || true' EXIT
+          trap 'if (( $? != 0 )); then tail -30 "$log"; timeout 8s adb logcat -d -s AndroidRuntime:E CancelSmoke:I | tail -50; timeout 8s adb exec-out screencap -p >"$RUNNER_TEMP/quyuan-ui/failure.png" || true; fi; timeout 8s adb emu kill >/dev/null 2>&1 || true' EXIT
           deadline=$((SECONDS+225))
           until [[ "$(timeout 6s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; do
             kill -0 "$emulator_pid" && (( SECONDS < deadline )) || exit 1
