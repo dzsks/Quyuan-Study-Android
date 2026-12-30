@@ -224,12 +224,13 @@ public class MainActivity extends Activity {
     private void navigation() {
         boolean flat=getResources().getConfiguration().screenHeightDp<500;
         LinearLayout outer=add(root,row(),FULL,WRAP,0,0);
+        outer.setClipToPadding(false);
         outer.setPadding(dp(18),dp(6),dp(18),dp(flat?6:13));
         outer.setGravity(Gravity.CENTER);
         int width=getResources().getConfiguration().screenWidthDp;
         LinearLayout nav=add(outer,row(),width>526?480:FULL,WRAP,0,0);
         nav.setPadding(dp(5),dp(5),dp(5),dp(5));
-        nav.setBackground(box(0xfafffffc,30,0));nav.setElevation(dp(4));
+        nav.setBackground(box(0xfafffffc,30,0));nav.setElevation(dp(2));
         for(int i=0;i<3;i++) {
             int k=i;
             boolean selected=k==page;
@@ -261,6 +262,7 @@ public class MainActivity extends Activity {
         scroll=add(root,new ScrollView(this),FULL,0,0,1);
         scroll.setVerticalScrollBarEnabled(false);
         body=col();body.setPadding(dp(18),dp(6),dp(18),dp(15));
+        body.setClipToPadding(false);
         int width=getResources().getConfiguration().screenWidthDp;
         scroll.addView(body,new ScrollView.LayoutParams(width>580?dp(570):FULL,WRAP,Gravity.CENTER_HORIZONTAL));
         if(page==0)home();else if(page==1)mine();else tasks();

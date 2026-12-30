@@ -152,7 +152,22 @@ final class SeatMapView extends View {
                 && y(selected) >= 0 && y(selected) <= getHeight()) {
             scaleAt(factor, x(selected), y(selected));
         } else {
-            scaleAt(factor, getWidth() / 2f, getHeight() / 2f);
+            float cx=getWidth()/2f, cy=getHeight()/2f;
+            scaleAt(factor, cx, cy);
+            // In U-shaped rooms repeated + presses can leave only an empty aisle in view.
+            if(factor<=1 || cx<=0 || cy<=0)return;
+            float distance=Float.MAX_VALUE;
+            Spot nearest=null;
+            for(Spot s:seats) {
+                float d=Math.max(Math.abs(x(s)-cx)/cx, Math.abs(y(s)-cy)/cy);
+                if(d<=.74f)return;
+                if(d<distance){nearest=s;distance=d;}
+            }
+            if(nearest!=null) {
+                panX+=cx-x(nearest);
+                panY+=cy-y(nearest);
+                constrain();
+            }
         }
     }
 

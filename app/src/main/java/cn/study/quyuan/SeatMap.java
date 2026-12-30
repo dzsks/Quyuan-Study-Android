@@ -109,6 +109,7 @@ final class SeatMap {
         Dialog dialog=new Dialog(a,R.style.AppTheme);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root=a.col();
+        root.setClipToPadding(false);
         root.setBackground(new StudyUI.Paper(a));
         int pad=a.dp(shortScreen || width<360?9:14);
         root.setPadding(pad,0,pad,shortScreen?0:pad);
