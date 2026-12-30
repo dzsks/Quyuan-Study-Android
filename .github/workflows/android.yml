@@ -1,31 +1,98 @@
-name: Build Android APK
-
+name: Prepare Quyuan Study v1.1.0
 on:
-  workflow_dispatch:
-
+  push:
+    branches: ["codex/login-seat-map"]
 permissions:
   contents: read
-
 jobs:
-  debug:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: cbf4c109b7325bcc8ef9df39164f746b6a85510b
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK components
+      - name: Build production variant without signing
         run: |
+          set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
-      - name: Build debug APK
-        run: bash gradlew --no-daemon :app:assembleDebug
+          bash gradlew --no-daemon :app:assembleRelease
+          mkdir -p staged
+          file=staged/Quyuan-Study-v1.1.0-unsigned.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$file"
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          "$bt/zipalign" -c 4 "$file"
+          "$bt/aapt" dump badging "$file" > badging.txt
+          head -n 12 badging.txt
+          grep -Fq "package: name='cn.study.quyuan' versionCode='3' versionName='1.1.0'" badging.txt
+          grep -Fq "application-label:'曲园自习'" badging.txt
+          grep -Fq "sdkVersion:'26'" badging.txt
+          grep -Fq "targetSdkVersion:'34'" badging.txt
+          if grep -q 'application-debuggable' badging.txt; then exit 1; fi
+          if "$bt/apksigner" verify "$file" 2>/dev/null; then echo 'Already signed'; exit 1; fi
+          sha256sum "$file"
       - uses: actions/upload-artifact@v7
         with:
-          name: quyuan-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: quyuan-1.1.0-unsigned
+          path: staged/Quyuan-Study-v1.1.0-unsigned.apk
+          retention-days: 7
+          if-no-files-found: error
+      - name: Read public signing certificate from verified v1.0.1 APK
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 -o old.apk 'https://github.com/dzsks/Quyuan-Study-Android/releases/download/v1.0.1/Quyuan-Study-v1.0.1.apk'
+          echo '2a92edfd64ec3985c87c30bc51e3ae0f1c1d3f9b1962b506708e8bd79cb40125  old.apk' | sha256sum -c -
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          "$bt/aapt" dump badging old.apk > old.txt
+          grep -F "package: name='cn.study.quyuan' versionCode='2' versionName='1.0.1'" old.txt
+          "$bt/apksigner" verify --print-certs old.apk > cert.txt
+          grep -E '^Signer #[0-9]+ certificate SHA-256 digest: ' cert.txt > certificate.txt
+          test "$(wc -l < certificate.txt)" -eq 1
+          grep -E '^Signer #1 certificate SHA-256 digest: [A-Fa-f0-9]{64}$' certificate.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quyuan-original-certificate
+          path: certificate.txt
           if-no-files-found: error
           retention-days: 7
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare unpublished release with no unsigned attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: dzsks/Quyuan-Study-Android
+        run: |
+          set -eu -o pipefail
+          path="repos/$GH_REPO"
+          tag=v1.1.0
+          target=cbf4c109b7325bcc8ef9df39164f746b6a85510b
+          gh api "$path/git/matching-refs/tags/$tag" > tags.json
+          jq -e 'all(.[]; .ref != "refs/tags/v1.1.0")' tags.json >/dev/null
+          gh api "$path/releases?per_page=100" > releases.json
+          jq -e 'all(.[]; .tag_name != "v1.1.0")' releases.json >/dev/null
+          cat > notes.md <<'NOTES'
+          适用于 Android 8.0 及以上。下载附件中的 **Quyuan-Study-v1.1.0.apk**。正式版沿用原包名，预览版独立安装，在两个版本中请勿重复设置定时任务。
+          
+          ### 更新内容
+          
+          - 预约日期默认选今天，仍可切换到明天。
+          - 新增座位分布图，支持缩放、点选和插座标识。15 间自习室内置 1,872 个座位的布局，实时空位以查询结果为准。
+          - 「我的预约」可取消符合条件的预约。提交前复核日期、房间、座号和预约编号。学校确认取消后，清理本机对应的自动签到和签退任务。
+          - 优化登录失效提醒和会话保留，区分断网、额外核验与确认失效。
+          - 默认淡蓝主题，夜间跟随系统切换深色。可选择六种配色，支持动态配色的设备可开启「跟随手机主题色」。
+          
+          保留手动和定时预约、签到签退、指定目标确认和任务记录。已通过 Android 14 模拟器及模拟数据检查，未使用真实学校账号提交。请本人按时到馆并遵守核验要求。图书馆业务接口使用 HTTP，请仅在可信网络下使用。
+          NOTES
+          gh api --method POST "$path/releases" -f tag_name="$tag" -f target_commitish="$target" -f name='曲园自习 v1.1.0 · 座位分布图、取消预约与动态主题' -F draft=true -F prerelease=false -F body=@notes.md > draft.json
+          jq -e --arg target "$target" '.draft and .tag_name=="v1.1.0" and .target_commitish==$target and (.assets|length==0)' draft.json
+          jq '{id, html_url, tag_name, draft, target_commitish}' draft.json
