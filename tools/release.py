@@ -135,7 +135,7 @@ def publish(name, code):
             verify_assets(draft, file, digest)
             check(draft["target_commitish"] == head, "带附件的草稿目标已变化。")
         elif draft["target_commitish"] != head:
-            # The pre-existing v1.1.0 draft predates this workflow, not the Android changes.
+            # An empty draft can follow a workflow-only change after checking the Android inputs.
             old = draft["target_commitish"]
             check(re.fullmatch("[a-f0-9]{40}", old) and
                   not git("diff", "--name-only", old, head, "--", *INPUTS),
@@ -156,7 +156,8 @@ def publish(name, code):
                     "body": f"Android 8.0 及以上。下载 {file.name}，使用原正式签名。"}, "POST")
     path = "releases/" + str(draft["id"])
     if draft["target_commitish"] != head:
-        draft = api(path, {"target_commitish": head}, "PATCH")
+        # GitHub can assign an untagged-* name when a draft edit omits tag_name.
+        draft = api(path, {"tag_name": tag, "target_commitish": head, "draft": True}, "PATCH")
     for stage in ("upload", "release"):
         d = api(path)
         check(d["draft"] and not d["prerelease"] and d["tag_name"] == tag and
@@ -167,7 +168,7 @@ def publish(name, code):
             api(f"{path}/assets?name={file.name}", method="POST", file=file)
         else:
             verify_assets(d, file, digest)
-    api(path, {"draft": False, "make_latest": "true"}, "PATCH")
+    api(path, {"tag_name": tag, "target_commitish": head, "draft": False, "make_latest": "true"}, "PATCH")
     live = api(path)
     check(not live["draft"] and live["tag_name"] == tag and
           api("git/ref/tags/" + tag)["object"]["sha"] == head, "请复核公开版本与标签。")
