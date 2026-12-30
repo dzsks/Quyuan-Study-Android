@@ -64,12 +64,17 @@ final class Library {
 
     static final class Record {
         final String id, day, room, no, status;
+        private final boolean cancellationAllowed;
         Record(String id, String day, String room, String no, String status) {
+            this(id,day,room,no,status,true);
+        }
+        private Record(String id, String day, String room, String no, String status, boolean allowed) {
             this.id = id;
             this.day = day;
             this.room = room;
             this.no = no;
             this.status = status;
+            this.cancellationAllowed = allowed;
         }
 
         boolean pending() {
@@ -77,6 +82,7 @@ final class Library {
                     || "已预约".equals(status) || "待签到".equals(status);
         }
         boolean using() { return "使用中".equals(status); }
+        boolean canCancel() { return cancellationAllowed && complete() && pending(); }
         boolean active() { return pending() || using(); }
         boolean complete() {
             return !day.isEmpty() && !id.isEmpty() && !room.isEmpty() && !no.isEmpty() && !status.isEmpty();
@@ -165,7 +171,7 @@ final class Library {
         return new Record(field(row, "id", "recordId", "record_id", "reservationId", "reservation_id",
                 "bookId", "book_id", "bookingId", "booking_id"), recordDate(row, today),
                 field(row, "nameMerge", "name_merge", "area_name", "areaName", "roomName", "room_name"),
-                no, status);
+                no, status, !row.has("cancel") || "0".equals(field(row,"cancel")));
     }
 
     private static boolean conflictingNumber(String number, String name) {
@@ -321,6 +327,23 @@ final class Library {
         return outcome(result, "签退成功");
     }
 
+    // As in upstream old_py/get_seat.py, use the reservation's id, never the seat's space id.
+    static String cancelReservation(String token, String recordId) throws Exception {
+        if (recordId == null || recordId.trim().isEmpty()) throw new Exception("缺少预约编号，未取消。");
+        JSONObject response = post(token, "Space/cancel", new JSONObject().put("id",recordId), true);
+        return cancelOutcome(response);
+    }
+
+    static String cancelOutcome(JSONObject response) throws Exception {
+        String msg=field(response,"msg","message");
+        if (msg.contains("失败") || msg.contains("不可取消") || msg.contains("无法取消")
+                || msg.contains("不能取消") || msg.contains("不允许取消"))
+            throw new Exception("学校未确认本次取消，请刷新预约记录核对。");
+        if ("1".equals(field(response,"code")) || (!response.has("code") &&
+                ("取消成功".equals(msg) || "取消预约成功".equals(msg)))) return "取消预约成功";
+        throw new Exception(UNKNOWN);
+    }
+
     private static String outcome(JSONObject result, String success) throws Exception {
         String msg = field(result, "msg");
         if ("1".equals(field(result, "code")) || success.equals(msg)
@@ -330,6 +353,9 @@ final class Library {
 
     // Only show known messages. Unknown responses can contain account or session details.
     private static String rejection(String msg, String fallback) {
+        if (msg.contains("不可取消") || msg.contains("无法取消") || msg.contains("不能取消")
+                || msg.contains("不允许取消")) return "学校当前不允许取消这条预约，请核对预约状态和取消时限。";
+        if (msg.contains("已取消")) return "该预约可能已取消，请刷新记录核对。";
         if (msg.matches("开放预约时间[：: ]?[0-9]{1,2}:[0-9]{2}")) return msg;
         if (msg.contains("已存在座位预约") || msg.contains("重复预约")) return "这个时段已有预约，请查看预约记录。";
         if (msg.contains("不可预约") || msg.contains("已被预约")) return "这个座位暂不可预约，请刷新后重新选择。";

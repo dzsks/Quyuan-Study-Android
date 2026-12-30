@@ -666,10 +666,27 @@ public class MainActivity extends Activity {
         });
     }
     JSONObject actionPlan(Library.Record r,boolean in) {
+        return recordPlan(r,in?"in":"out",in?"签到":"签退");
+    }
+    JSONObject recordPlan(Library.Record r,String kind,String label) {
         try {
-            return plan(in?"in":"out",(in?"签到":"签退")+" · "+r.room+" "+r.no+" 号",r.day)
+            return plan(kind,label+" · "+r.room+" "+r.no+" 号",r.day)
                     .put("id",r.id).put("room",r.room).put("no",r.no);
         }catch(Exception e){throw new IllegalStateException(e);}
+    }
+    private void confirmCancellation(Library.Record r,JSONObject target) {
+        String detail="日期　"+r.day+"\n房间　"+r.room+"\n座号　"+r.no+" 号\n预约编号　"+r.id;
+        track(new AlertDialog.Builder(this,palette.dialog()).setTitle("确认取消这条预约？")
+                .setMessage(detail+"\n\n取消后座位将释放，无法撤销。成功后会一并关闭本机这条预约的自动签到和签退。")
+                .setNegativeButton("保留预约",null)
+                .setPositiveButton("确认取消",(d,b)->{
+                    // Discard the old buttons even after a timeout. Re-read before any new action.
+                    records=null;render();
+                    network("正在核对并取消预约…",()->Actions.execute(getApplicationContext(),target),message->{
+                        toast(message+" · "+r.no+" 号");
+                        if(page==1)refresh(null);
+                    });
+                }).show());
     }
     int recordOrder(Library.Record r,String day) {
         if(!r.day.isEmpty() && r.day.compareTo(day)<0) return 3;
@@ -686,7 +703,7 @@ public class MainActivity extends Activity {
             study.setImageResource(R.drawable.study);
             study.setColorFilter(StudyUI.illustration(palette));
             line(p,"登录后同步预约",21,palette.ink,true,9).setGravity(Gravity.CENTER);
-            line(p,"在这里核对预约、签到和签退，也可以分别设置两项定时任务。",14,palette.muted,false,12).setGravity(Gravity.CENTER);
+            line(p,"查看或取消预约，办理签到、签退，设置定时任务。",14,palette.muted,false,12).setGravity(Gravity.CENTER);
             add(p,btn("学校登录",true,()->login(()->refresh(null))),FULL,WRAP,16,0);
             return;
         }
@@ -722,6 +739,12 @@ public class MainActivity extends Activity {
             }
             if(in) toggle(p,r,true);
             toggle(p,r,false);
+            if(in && (currentDay.equals(r.day) || today().plusDays(1).toString().equals(r.day))) {
+                if(r.canCancel()) {
+                    JSONObject cancellation=recordPlan(r,"cancel","取消预约");
+                    add(p,btn("取消预约",false,()->confirmCancellation(r,cancellation)),FULL,WRAP,8,0);
+                } else line(p,"学校当前未开放取消。",13,palette.muted,false,8);
+            }
         }
     }
     JSONObject pending(String kind) {

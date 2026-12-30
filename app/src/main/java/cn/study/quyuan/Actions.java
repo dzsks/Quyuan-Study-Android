@@ -82,7 +82,8 @@ final class Actions {
     private static final Set<List<String>> IN_FLIGHT = Collections.synchronizedSet(new HashSet<>());
     static String execute(Context c, JSONObject p) throws Exception {
         String kind = p.getString("kind");
-        List<String> target = Arrays.asList(p.optString("revision"), kind, p.getString("day"),
+        // A cancel and a check-in for the same reservation must not race each other.
+        List<String> target = Arrays.asList(p.optString("revision"), "book".equals(kind)?"book":"record", p.getString("day"),
                 p.optString("book".equals(kind) ? "area" : "id"));
         if (!IN_FLIGHT.add(target)) throw new Exception("同一操作正在执行，未重复提交。请稍后核对预约。");
         try {
@@ -120,6 +121,7 @@ final class Actions {
             if(!queryDay.equals(today())) throw new Exception("查询期间已跨日，请重新查询，未提交预约。");
             return Library.book(token,chosen)+" · "+normalize(chosen.no)+" 号";
         }
+        if("cancel".equals(kind)) return cancelReservation(c,p,token);
         if(!"in".equals(kind) && !"out".equals(kind)) throw new Exception("未知操作");
         boolean in="in".equals(kind);
         if(!today().toString().equals(day)) throw new Exception("只能操作当天的预约。");
@@ -142,5 +144,27 @@ final class Actions {
                         day.equals(scheduled.optString("day"))) Plans.cancel(c,scheduled.optString("key"));
         }
         return result;
+    }
+
+    private static String cancelReservation(Context c,JSONObject p,String token) throws Exception {
+        LocalDate now=today();
+        String day=p.getString("day"), id=p.getString("id");
+        if(p.has("key") || !p.has("revision") ||
+                !(now.toString().equals(day) || now.plusDays(1).toString().equals(day)))
+            throw new Exception("请从今天或明天的预约记录中重新选择。");
+        Library.Record target=null;
+        for(Library.Record r:Library.records(token)) {
+            if(!id.equals(r.id))continue;
+            if(target!=null)throw new Exception("预约编号重复，未取消。请刷新后核对。");
+            target=r;
+        }
+        if(target==null || !target.canCancel() || !same(target,p,true))
+            throw new Exception("预约信息已变化或当前不可取消。请刷新后核对。");
+        if(!token.equals(Session.get(c)) || !now.equals(today()))
+            throw new Exception("日期或账号已变化，未取消。");
+        Plans.requireActive(c,p);
+        String message=Library.cancelReservation(token,id);
+        Plans.reservationCancelled(c,p);
+        return message;
     }
 }

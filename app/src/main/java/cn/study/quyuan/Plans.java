@@ -154,6 +154,26 @@ final class Plans {
         }
     }
 
+    // Called only after a confirmed school-side cancellation, under the submission lock.
+    static synchronized void reservationCancelled(Context c, JSONObject reservation) {
+        if (!Session.revision(c).equals(reservation.optString("revision"))) return;
+        List<JSONObject> candidates = pending(c);
+        candidates.addAll(active.values());
+        for (JSONObject item : candidates) {
+            String kind = item.optString("kind");
+            if (!"in".equals(kind) && !"out".equals(kind)) continue;
+            if (!reservation.optString("revision").equals(item.optString("revision")) ||
+                    !reservation.optString("id").equals(item.optString("id")) ||
+                    !reservation.optString("day").equals(item.optString("day")) ||
+                    !reservation.optString("room").equals(item.optString("room")) ||
+                    !reservation.optString("no").equals(item.optString("no"))) continue;
+            if (active.get(kind)==item) {
+                finish(c,item,"预约已取消，已停止任务");
+                disarm(c,item);
+            } else cancel(c,item.optString("key"));
+        }
+    }
+
     static synchronized void clear(Context c) {
         List<JSONObject> toCancel = pending(c);
         toCancel.addAll(active.values());
