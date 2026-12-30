@@ -71,6 +71,8 @@ bash gradlew :app:assembleDebug
 
 在 Actions 页打开 **Build Android APK**，选择 **Run workflow**。构建完成后从 Artifacts 下载 `quyuan-debug-apk`。工作流只生成调试包，不连接学校、不操作账号、不创建 Release。不同运行可能使用不同调试证书。
 
+本次独立预览包使用 `bash gradlew -PseparatePreview :app:assembleDebug` 构建，包名为 `cn.study.quyuan.preview2`。它可与正式版、之前的 `.dev` 调试版共存，各自管理登录和定时任务。安装后请核对旧应用的任务，避免在多个版本中重复设置。
+
 ## 维护
 
 | 位置 | 用途 |
