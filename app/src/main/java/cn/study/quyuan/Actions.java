@@ -77,8 +77,19 @@ final class Actions {
     }
 
     private static final Object ACTION_LOCK = new Object();
+    // A scheduled job may already have claimed its task when a user confirms the same action.
+    // Do not queue it behind the first request: school records can take time to update.
+    private static final Set<List<String>> IN_FLIGHT = Collections.synchronizedSet(new HashSet<>());
     static String execute(Context c, JSONObject p) throws Exception {
-        synchronized (ACTION_LOCK) { return submit(c,p); }
+        String kind = p.getString("kind");
+        List<String> target = Arrays.asList(p.optString("revision"), kind, p.getString("day"),
+                p.optString("book".equals(kind) ? "area" : "id"));
+        if (!IN_FLIGHT.add(target)) throw new Exception("同一操作正在执行，未重复提交。请稍后核对预约。");
+        try {
+            synchronized (ACTION_LOCK) { return submit(c,p); }
+        } finally {
+            IN_FLIGHT.remove(target);
+        }
     }
 
     private static String submit(Context c, JSONObject p) throws Exception {
@@ -87,7 +98,8 @@ final class Actions {
         String kind=p.getString("kind");
         String day=p.getString("day");
         if("book".equals(kind)) {
-            if(!today().toString().equals(day) && !today().plusDays(1).toString().equals(day))
+            LocalDate queryDay=today();
+            if(!queryDay.toString().equals(day) && !queryDay.plusDays(1).toString().equals(day))
                 throw new Exception("预约日期已变化，请重新选择。");
             Room r=null;
             for(Room item:rooms(c)) if(item.area.equals(p.optString("area"))) r=item;
@@ -103,23 +115,24 @@ final class Actions {
             if("one".equals(p.optString("mode")) && options.size()!=1)
                 throw new Exception("座号有重复，已停止预约。");
             Library.Seat chosen=options.get(new Random().nextInt(options.size()));
-            Plans.requireActive(c,p);
             if(!token.equals(Session.get(c))) throw new Exception("账号已变化，请重新查询。");
-            if(LocalDate.parse(day).isBefore(today())) throw new Exception("预约已跨日，未提交。");
+            Plans.requireActive(c,p);
+            if(!queryDay.equals(today())) throw new Exception("查询期间已跨日，请重新查询，未提交预约。");
             return Library.book(token,chosen)+" · "+normalize(chosen.no)+" 号";
         }
         if(!"in".equals(kind) && !"out".equals(kind)) throw new Exception("未知操作");
         boolean in="in".equals(kind);
         if(!today().toString().equals(day)) throw new Exception("只能操作当天的预约。");
-        int found=0, eligible=0;
+        int found=0, matchingIds=0, eligible=0;
         for(Library.Record r:Library.records(token)) {
+            if(r.id.equals(p.optString("id"))) matchingIds++;
             if(same(r,p,in)) found++;
             if(in && (r.day.equals(day)||r.day.isEmpty()) && (r.active() || r.status.isEmpty())) eligible++;
         }
-        if(found!=1) throw new Exception("没有找到唯一匹配、可"+(in?"签到":"签退")+"的预约，未提交。请刷新后核对。");
+        if(found!=1 || matchingIds!=1) throw new Exception("没有找到唯一匹配、可"+(in?"签到":"签退")+"的预约，未提交。请刷新后核对。");
         if(in && eligible!=1) throw new Exception("当天有多条可能生效的预约。原项目按账号签到，无法确定目标，请到学校系统核对。");
+        if(!token.equals(Session.get(c)) || !today().toString().equals(day)) throw new Exception("日期或账号已变化。");
         Plans.requireActive(c,p);
-        if(!today().toString().equals(day) || !token.equals(Session.get(c))) throw new Exception("日期或账号已变化。");
         String result=in?Library.checkIn(token):Library.checkOut(token,p.getString("id"));
         if(!p.has("key")) {
             for(JSONObject scheduled:Plans.pending(c))

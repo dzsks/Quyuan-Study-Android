@@ -23,12 +23,18 @@ public class LoginActivity extends Activity {
     private static final String LIB = "libyy.qfnu.edu.cn";
     private static final String CAS = "http://" + LIB + "/api/cas/cas";
     private static final String LOGIN = "https://" + IDS + "/authserver/login?service=" + Uri.encode(CAS);
+    // WebView cookies are process-wide. Only the latest login may update them.
+    private static Object owner;
+    private final Object attempt = new Object();
+    private String originalRevision;
     private WebView w;
     private TextView label;
-    private boolean handled, remember;
+    private boolean handled, remember, completed;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        owner = attempt;
+        originalRevision = Session.revision(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -65,18 +71,32 @@ public class LoginActivity extends Activity {
                 if (intercept(Uri.parse(url))) view.stopLoading();
             }
             @Override public void onReceivedError(WebView view,WebResourceRequest req,WebResourceError err) {
-                if(req.isForMainFrame() && !handled) showFailure();
+                if(req.isForMainFrame() && !handled && current()) showFailure();
             }
         });
         remember = getIntent().getBooleanExtra("remember", false);
-        if (remember && Session.remember(this)) w.loadUrl(LOGIN);
+        boolean reusable = Session.takeRememberedLogin(this);
+        if (remember && reusable) w.loadUrl(LOGIN);
         else startFresh();
     }
 
+    private boolean current() {
+        return owner == attempt && !isFinishing() && !isDestroyed()
+                && originalRevision.equals(Session.revision(this));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (!current()) finish();
+    }
+
     private void startFresh() {
+        if (!current()) { finish(); return; }
+        handled = true;
+        w.stopLoading();
         WebStorage.getInstance().deleteAllData();
         CookieManager.getInstance().removeAllCookies(ignored -> {
-            if (isFinishing() || isDestroyed()) return;
+            if (!current()) return;
             handled = false;
             label.setText(R.string.school_auth);
             w.setVisibility(View.VISIBLE);
@@ -85,12 +105,13 @@ public class LoginActivity extends Activity {
     }
 
     static void forgetLogin() {
+        owner = null;
         CookieManager.getInstance().removeAllCookies(null);
         WebStorage.getInstance().deleteAllData();
     }
 
     private boolean intercept(Uri u) {
-        if (handled) return true;
+        if (handled || !current()) return true;
         if ("https".equals(u.getScheme()) && IDS.equals(u.getHost())
                 && (u.getPort()==-1 || u.getPort()==443) && u.getUserInfo()==null) return false;
         if (library(u) && "/api/cas/cas".equals(u.getPath())) {
@@ -103,9 +124,10 @@ public class LoginActivity extends Activity {
                     try {
                         String token = exchange(ticket);
                         runOnUiThread(() -> {
-                            if (isFinishing() || isDestroyed()) return;
+                            if (!current()) return;
                             try {
                                 Session.save(this,token,remember);
+                                completed = true;
                                 setResult(RESULT_OK);
                                 finish();
                             } catch(Exception failure) { showFailure(); }
@@ -165,7 +187,12 @@ public class LoginActivity extends Activity {
                     if(body.size()+n>262144) throw new IOException();
                     body.write(buf,0,n);
                 }
-                return new JSONObject(body.toString("UTF-8")).getJSONObject("member").getString("token");
+                JSONObject response = new JSONObject(body.toString("UTF-8"));
+                Library.checkAuthResponse(response, 200);
+                if ("403".equals(response.optString("code"))) throw new IOException();
+                Object token = response.getJSONObject("member").opt("token");
+                if (!(token instanceof String)) throw new IOException();
+                return (String) token;
             }
         } finally { h.disconnect(); }
     }
@@ -182,7 +209,7 @@ public class LoginActivity extends Activity {
     }
 
     private void showFailure() {
-        if(isFinishing() || isDestroyed()) return;
+        if (!current()) return;
         handled=true;
         label.setText(R.string.auth_failure);
         new AlertDialog.Builder(this).setTitle("学校登录未完成")
@@ -192,14 +219,19 @@ public class LoginActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        handled = true;
         if(w!=null) {
             w.stopLoading();
             w.clearHistory();
-            w.clearCache(true);
+            if (owner == attempt) {
+                owner = null;
+                w.clearCache(true);
+                if (completed && remember && Session.remember(this)) CookieManager.getInstance().flush();
+                else CookieManager.getInstance().removeAllCookies(null);
+                WebStorage.getInstance().deleteAllData();
+            }
+            if (w.getParent() instanceof LinearLayout) ((LinearLayout)w.getParent()).removeAllViews();
             w.destroy();
-            if (remember && Session.remember(this)) CookieManager.getInstance().flush();
-            else CookieManager.getInstance().removeAllCookies(null);
-            WebStorage.getInstance().deleteAllData();
         }
         super.onDestroy();
     }

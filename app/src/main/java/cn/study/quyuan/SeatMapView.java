@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 final class SeatMapView extends View {
     static final int OFFLINE = 0xffd6eaff, FREE = 0xff6ad3aa, DISABLED = 0xffe5ebe8,
             POWER = 0xffe99a0c, SELECTED = 0xff08644f;
-    private static final float ASPECT = 1.8f;
+    static final float ASPECT = 1.8f;
 
     static final class Spot {
         final String no;
@@ -28,6 +28,10 @@ final class SeatMapView extends View {
             this.y = y;
             this.enabled = enabled;
             this.power = power;
+        }
+
+        float gap(Spot other) {
+            return Math.max(Math.abs(x - other.x) * ASPECT, Math.abs(y - other.y));
         }
     }
 
@@ -65,8 +69,7 @@ final class SeatMapView extends View {
             bottom = Math.max(bottom, s.y);
             // The closest pair limits the size of the square markers at every zoom level.
             for (int j = 0; j < i; j++) {
-                float gap = Math.max(Math.abs(s.x - seats[j].x) * ASPECT, Math.abs(s.y - seats[j].y));
-                if (gap > 0) pitch = Math.min(pitch, gap);
+                pitch = Math.min(pitch, s.gap(seats[j]));
             }
         }
         side = pitch * .82f;
@@ -84,6 +87,8 @@ final class SeatMapView extends View {
         });
         pinch.setQuickScaleEnabled(false);
         gestures = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+            private boolean autoFocused;
+
             @Override public boolean onDown(MotionEvent e) { return true; }
 
             @Override public boolean onScroll(MotionEvent first, MotionEvent e, float dx, float dy) {
@@ -95,11 +100,16 @@ final class SeatMapView extends View {
                 return true;
             }
 
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-                return pick(e.getX(), e.getY());
+            @Override public boolean onSingleTapUp(MotionEvent e) {
+                // Update the preview before a quick press on the action or refresh button.
+                float before = scale;
+                boolean picked = pick(e.getX(), e.getY());
+                autoFocused = picked && scale > before;
+                return picked;
             }
 
             @Override public boolean onDoubleTap(MotionEvent e) {
+                if (autoFocused) return true;
                 if (scale > fit && side * scale >= dp(30)) reset();
                 else focus(e.getX(), e.getY());
                 return true;
@@ -129,7 +139,12 @@ final class SeatMapView extends View {
     }
 
     void zoom(float factor) {
-        scaleAt(factor, getWidth() / 2f, getHeight() / 2f);
+        if (factor > 1 && selected != null && x(selected) >= 0 && x(selected) <= getWidth()
+                && y(selected) >= 0 && y(selected) <= getHeight()) {
+            scaleAt(factor, x(selected), y(selected));
+        } else {
+            scaleAt(factor, getWidth() / 2f, getHeight() / 2f);
+        }
     }
 
     private void scaleAt(float factor, float px, float py) {
@@ -146,7 +161,7 @@ final class SeatMapView extends View {
         if (scale <= 0) return;
         panX += getWidth() / 2f - px;
         panY += getHeight() / 2f - py;
-        zoom(Math.max(2f, dp(39) / (scale * side)));
+        scaleAt(Math.max(2f, dp(39) / (scale * side)), getWidth() / 2f, getHeight() / 2f);
     }
 
     private void constrain() {
@@ -161,13 +176,11 @@ final class SeatMapView extends View {
         super.onDraw(canvas);
         float size = markerSize();
         if (size <= 0) return;
-        label.setTextSize(Math.min(dp(17), size * .42f));
-        float baseline = -(label.ascent() + label.descent()) / 2;
-        for (Spot s : seats) if (s != selected) drawSeat(canvas, s, size, baseline);
-        if (selected != null) drawSeat(canvas, selected, size, baseline);
+        for (Spot s : seats) if (s != selected) drawSeat(canvas, s, size);
+        if (selected != null) drawSeat(canvas, selected, size);
     }
 
-    private void drawSeat(Canvas canvas, Spot s, float size, float baseline) {
+    private void drawSeat(Canvas canvas, Spot s, float size) {
         float cx = x(s), cy = y(s), r = size * .5f;
         if (cx < -size || cy < -size || cx > getWidth() + size || cy > getHeight() + size) return;
         boolean active = s == selected;
@@ -186,9 +199,15 @@ final class SeatMapView extends View {
         r -= edge;
         fill.setColor(color);
         canvas.drawRoundRect(cx - r, cy - r, cx + r, cy + r, radius - edge, radius - edge, fill);
-        if (numbers && label.measureText(s.no) <= size * .84f) {
-            label.setColor(active && s.enabled ? 0xffffffff : !s.enabled ? 0xff596b65 : 0xff123d36);
-            canvas.drawText(s.no, cx, cy + baseline, label);
+        if (numbers) {
+            label.setTextSize(Math.min(dp(17), size * .42f));
+            float width = label.measureText(s.no);
+            if (width > size * .84f) label.setTextSize(label.getTextSize() * size * .84f / width);
+            if (label.getTextSize() >= dp(9)) {
+                float baseline = -(label.ascent() + label.descent()) / 2;
+                label.setColor(active && s.enabled ? 0xffffffff : !s.enabled ? 0xff596b65 : 0xff123d36);
+                canvas.drawText(s.no, cx, cy + baseline, label);
+            }
         }
         if (s.power) {
             float shift = size * (numbers ? .36f : .3f);
@@ -214,7 +233,8 @@ final class SeatMapView extends View {
 
     private boolean pick(float px, float py) {
         float size = markerSize();
-        float reach = size * .5f + Math.min(dp(5), size * .35f);
+        if (size <= 0) return false;
+        float reach = Math.max(Math.min(dp(8), size * 1.25f), size * .5f + Math.min(dp(5), size * .35f));
         Spot nearest = null;
         float best = Float.MAX_VALUE;
         for (Spot s : seats) {

@@ -4,12 +4,14 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.UUID;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -41,6 +43,12 @@ final class Session {
     static boolean has(Context c) { return stored(c) && !expired(c); }
     static boolean remember(Context c) { return prefs(c).getBoolean("remember", false); }
 
+    // A failed or interrupted login can leave cookies for a different account.
+    // Allow re-use only after a completed sign-in, including across process death.
+    static synchronized boolean takeRememberedLogin(Context c) {
+        return remember(c) && prefs(c).edit().remove("remember").commit() && stored(c);
+    }
+
     // Legacy logins and their existing plans share the empty revision until the next sign-in.
     // This random local ID is independent of the account and never sent to the school.
     static String revision(Context c) { return prefs(c).getString("revision", ""); }
@@ -58,7 +66,8 @@ final class Session {
     }
 
     static synchronized void save(Context c, String token, boolean remember) throws Exception {
-        if (token == null || !token.matches("[a-zA-Z0-9._~-]{8,8192}")) throw new Exception();
+        if (token == null || "undefined".equalsIgnoreCase(token)
+                || !token.matches("[a-zA-Z0-9._~-]{8,8192}")) throw new Exception();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key(true));
         byte[] bytes = cipher.doFinal(token.getBytes(StandardCharsets.UTF_8));
@@ -83,13 +92,21 @@ final class Session {
 
     static synchronized String get(Context c) throws Exception {
         if (!has(c)) throw new Library.Expired();
+        SharedPreferences store = prefs(c);
+        byte[] iv, data;
         try {
-            android.content.SharedPreferences prefs = c.getSharedPreferences(STORE,0);
+            iv = Base64.decode(store.getString("iv", ""), Base64.NO_WRAP);
+            data = Base64.decode(store.getString("session", ""), Base64.NO_WRAP);
+        } catch (IllegalArgumentException | ClassCastException corrupt) {
+            throw new Library.Expired();
+        }
+        if (iv.length == 0 || data.length < 16) throw new Library.Expired();
+        try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, key(false), new GCMParameterSpec(128,
-                    Base64.decode(prefs.getString("iv",""), Base64.NO_WRAP)));
-            return new String(cipher.doFinal(Base64.decode(prefs.getString("session",""),
-                    Base64.NO_WRAP)), StandardCharsets.UTF_8);
+            cipher.init(Cipher.DECRYPT_MODE, key(false), new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(data), StandardCharsets.UTF_8);
+        } catch (KeyPermanentlyInvalidatedException | AEADBadTagException corrupt) {
+            throw new Library.Expired();
         } catch (Exception unavailable) {
             throw new Exception("暂时无法读取本机登录信息，请解锁手机后重试。仍无法读取时，可在账号管理中重新登录。");
         }
@@ -97,7 +114,8 @@ final class Session {
 
     static synchronized void clear(Context c) {
         Plans.clear(c);
-        prefs(c).edit().clear().apply();
+        // Also invalidate pending callbacks from legacy sessions with no revision.
+        prefs(c).edit().clear().putString("revision", UUID.randomUUID().toString()).apply();
         nextCheck = 0;
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");

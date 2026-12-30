@@ -26,8 +26,9 @@ public class MainActivity extends Activity {
         LIGHT=0xffe5f2e9, WHITE=0xffffffff, LINE=0xffd7e2dc, ORANGE=0xff984916;
     static final int FULL=-1, WRAP=-2;
     static final String[] KINDS={"book","in","out"}, TASKS={"定时预约","自动签到","自动签退"};
-    private int page=0, offset=1, roomIndex=0, mode=0;
+    private int page=0, offset=0, roomIndex=0, mode=0;
     private LocalDate base;
+    private String currentRevision;
     private String seat="001";
     private List<Room> list;
     private SharedPreferences prefs;
@@ -43,13 +44,14 @@ public class MainActivity extends Activity {
     private String lastPlans="";
     private final Runnable tick=new Runnable(){
         public void run() {
-            if(!busy) {
+            if(!busy && foreground) {
+                syncContext();
                 showExpired();
-                if(!today().equals(base)){
-                    if (seatDialog != null) seatDialog.dismiss();
-                    base=today();
+                checkLogin();
+                if(page!=0 && !summary().equals(lastPlans)) {
+                    if(page==1)records=null;
                     render();
-                } else if(page==2 && !summary().equals(lastPlans)) render();
+                }
             }
             handler.postDelayed(this,3000);
         }
@@ -60,14 +62,15 @@ public class MainActivity extends Activity {
         list=rooms(this);
         prefs=getSharedPreferences("selection",MODE_PRIVATE);
         base=today();
+        currentRevision=Session.revision(this);
         roomIndex=Math.max(0,Math.min(list.size()-1,prefs.getInt("room",0)));
-        mode=prefs.getInt("mode",1);
+        mode=Math.max(0,Math.min(2,prefs.getInt("mode",1)));
         seat=prefs.getString("seat","001");
-        offset=prefs.getInt("day",1);
         if(state!=null) {
             page=state.getInt("page",0);
-            expiryShown=state.getBoolean("expiryShown",false);
-        }
+            if(base.toString().equals(state.getString("base")))offset=state.getInt("offset",0)==1?1:0;
+            expiryShown=Session.expired(this) && state.getBoolean("expiryShown",false);
+        } else if(Plans.OPEN_TASKS.equals(getIntent().getAction()))page=2;
         if(!room().numbers.containsKey(seat)) seat="001";
         if(mode==1 && room().power.isEmpty()) mode=2;
         if(mode==0 && room().numbers.isEmpty()) mode=2;
@@ -76,15 +79,34 @@ public class MainActivity extends Activity {
     @Override public void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putInt("page",page);
+        out.putString("base",base.toString());
+        out.putInt("offset",offset);
         out.putBoolean("expiryShown",expiryShown);
     }
     @Override protected void onResume() {
         super.onResume();
         foreground=true;
+        syncContext();
         Plans.restore(this);
         if(page==2) render();
         handler.post(tick);
-        if (!busy && Session.shouldCheck(this)) {
+    }
+    // A picker, cached record or confirmation only belongs to one date and account.
+    private void syncContext() {
+        LocalDate now=today();
+        String revision=Session.revision(this);
+        boolean changed=!revision.equals(currentRevision);
+        if(!changed && now.equals(base))return;
+        if(changed){currentRevision=revision;expiryShown=false;}
+        if(!now.equals(base)){offset=0;base=now;}
+        afterLogin=null;
+        records=null;
+        dismissChoices();
+        if(seatDialog!=null)seatDialog.dismiss();
+        render();
+    }
+    private void checkLogin() {
+        if (Session.shouldCheck(this)) {
             Context app=getApplicationContext();
             String revision=Session.revision(app);
             new Thread(()->{
@@ -104,12 +126,19 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
     @Override public void onBackPressed() {if(page!=0) go(0);else super.onBackPressed();}
-    @Override protected void onNewIntent(Intent i) {super.onNewIntent(i);go(2);}
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if(Plans.OPEN_TASKS.equals(i.getAction())) {
+            if(seatDialog!=null)seatDialog.dismiss();
+            dismissChoices();
+            go(2);
+        }
+    }
     Room room(){return list.get(roomIndex);}
     String day(){return base.plusDays(offset).toString();}
     boolean signed(){return Session.has(this);}
     void persist() {
-        prefs.edit().putInt("room",roomIndex).putInt("mode",mode).putString("seat",seat).putInt("day",offset).apply();
+        prefs.edit().putInt("room",roomIndex).putInt("mode",mode).putString("seat",seat).remove("day").apply();
     }
     int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     int dim(int x){return x>0?dp(x):x;}
@@ -148,7 +177,7 @@ public class MainActivity extends Activity {
         return v;
     }
     void rule(LinearLayout p,int top){View v=new View(this);v.setBackgroundColor(LINE);add(p,v,FULL,1,top,0);}
-    void info(String title,String s) {new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("知道了",null).show();}
+    void info(String title,String s) {track(new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton("知道了",null).show());}
     void confirm(String title,String s,String ok,Runnable run) {
         track(new AlertDialog.Builder(this).setTitle(title).setMessage(s).setPositiveButton(ok,(d,b)->run.run()).setNegativeButton("取消",null).show());
     }
@@ -272,7 +301,8 @@ public class MainActivity extends Activity {
             boolean available=i==0?!room().numbers.isEmpty():i==1?!room().power.isEmpty():true;
             TextView v=opt(new String[]{"指定座位","插座优选","随机空位"}[i],mode==i,()->{
                 if(!available){info("暂不支持",m==0?"这间自习室暂无离线座位表。请先查询空位，再从实时结果中指定。":"该自习室暂无插座参考数据，可以选择随机空位。");return;}
-                mode=m;persist();render();if(m==0)pickSeat();
+                if(m==0){pickSeat();return;}
+                mode=m;persist();render();
             });
             if(!available)v.setTextColor(0xff84928d);
             add(modes,v,0,WRAP,0,1);
@@ -305,7 +335,7 @@ public class MainActivity extends Activity {
             });
             add(p,v,FULL,WRAP,6,0);
         }
-        d.show();
+        track(d);d.show();
     }
     void grid(String title,String note,List<String> options,String focus,Consumer<String> action) {
         LinearLayout p=col();p.setPadding(dp(12),dp(10),dp(12),0);
@@ -340,16 +370,20 @@ public class MainActivity extends Activity {
         seat=no;mode=0;persist();render();
     }
     void openMap() {
-        if(room().positions.isEmpty()){guard(()->loadMap("any"));return;}
-        SeatMap.show(this,room(),day(),room().positions,mode==0?seat:"",null,
-                this::chooseSeat,this::pickSeat,()->guard(()->loadMap("any")));
+        String focus=mode==0?seat:"";
+        if(room().positions.isEmpty()){guard(()->loadMap("any",focus));return;}
+        SeatMap.show(this,room(),day(),room().positions,focus,null,
+                this::chooseSeat,this::pickSeat,no->guard(()->loadMap("any",no)));
     }
-    void loadMap(String strategy) {
+    void loadMap(String strategy,String focus) {
         Room r=room();String date=day();
         network("查询自习室空位…",()->Library.seatRows(Session.get(this),r.area,date),
-                rows->liveMap(r,date,rows,strategy));
+                rows->liveMap(r,date,rows,strategy,focus));
     }
     void liveMap(Room r,String date,List<Library.Seat> rows,String strategy) {
+        liveMap(r,date,rows,strategy,mode==0?seat:"");
+    }
+    void liveMap(Room r,String date,List<Library.Seat> rows,String strategy,String focus) {
         if(r!=room() || !date.equals(day()) || !today().equals(base) || !signed()){
             info("请重新查询","日期、房间或登录状态有变化。");return;
         }
@@ -366,18 +400,19 @@ public class MainActivity extends Activity {
             Library.Seat choice=options.get(no);
             if(choice!=null)bookNow(choice,date);
         };
-        Runnable numbers=()->{
+        Consumer<String> numbers=no->{
             if(options.isEmpty()){info("暂无匹配空位",date+"\n"+r.title());return;}
             grid("实时空位",date+" · "+r.name+(points.isEmpty()?"\n暂无完整位置数据，按座号选择。":""),
-                    new ArrayList<>(options.keySet()),"",select);
+                    new ArrayList<>(options.keySet()),no,select);
         };
-        if(points.isEmpty()){numbers.run();return;}
-        SeatMap.show(this,r,date,points,mode==0 && options.containsKey(seat)?seat:"",label,
-                select,numbers,()->loadMap(strategy));
+        if(points.isEmpty()){numbers.accept(focus);return;}
+        SeatMap.show(this,r,date,points,focus,label,
+                select,numbers,no->loadMap(strategy,no));
     }
-    void pickSeat() {
+    void pickSeat() {pickSeat(seat);}
+    void pickSeat(String focus) {
         grid("选择座号",room().name+" · 离线座位表，空闲情况需查询"+(room().power.isEmpty()?"":"。浅绿为插座参考位"),
-             new ArrayList<>(room().numbers.keySet()),seat,this::chooseSeat);
+             new ArrayList<>(room().numbers.keySet()),focus,this::chooseSeat);
     }
     void about() {
         info("曲园自习  1.0.1","个人学习工具，非学校官方应用。选择日期和自习室后，查询只读取空位，确认后才会预约。默认使用学校返回的首个开放时段。\n\n自动签到、自动签退需在“我的预约”中按记录开启。原项目将自动签到列为违规操作，请遵守馆规，到馆后按要求签到。\n\n学校登录页使用 HTTPS，图书馆接口使用 HTTP，登录凭据及预约信息在传输中可能被读取。请仅在可信网络使用。\n\n改编自 W1ndys / qfnu-library-book，原作 sakurasep，合并 CunchuanHuang 的座位资料。重写安卓界面、登录和定时功能。\nhttps://github.com/w1ndys/qfnu-library-book\nCC BY-NC 4.0 · 署名，非商业使用\nhttps://creativecommons.org/licenses/by-nc/4.0/");
@@ -386,11 +421,11 @@ public class MainActivity extends Activity {
     void account(){
         String status=Session.expired(this)?"学校登录已失效。":"本机已保存加密登录凭据。";
         status+=Session.remember(this)?"已允许保留学校认证会话。":"未保留学校认证会话。";
-        new AlertDialog.Builder(this).setTitle("账号管理").setMessage(status+"\n\n退出会清除本机登录信息、定时任务和执行记录，不影响学校已有预约。")
+        track(new AlertDialog.Builder(this).setTitle("账号管理").setMessage(status+"\n\n退出会清除本机登录信息、定时任务和执行记录，不影响学校已有预约。")
                 .setPositiveButton("重新登录",(d,b)->login(null))
                 .setNeutralButton("退出登录",(d,b)->{
-                    Session.clear(this);LoginActivity.forgetLogin();records=null;expiryShown=false;render();
-                }).setNegativeButton("返回",null).show();
+                    Session.clear(this);LoginActivity.forgetLogin();currentRevision=Session.revision(this);records=null;expiryShown=false;render();
+                }).setNegativeButton("返回",null).show());
     }
     void login(Runnable next) {
         String msg="请在学校统一认证页自行登录并完成验证。应用不保存学号或密码。为执行定时任务，登录凭据会加密保存在本机，退出即清除。\n\n登录页使用 HTTPS。图书馆使用 HTTP，登录凭据和预约数据可能被同一网络中的人读取。请仅在可信网络继续。";
@@ -403,16 +438,18 @@ public class MainActivity extends Activity {
         remember.setChecked(Session.remember(this));
         line(content,"仅限个人手机。学校会话有效时可减少重复输入，换账号请取消勾选。",13,MUTED,false,2);
         ScrollView view=new ScrollView(this);view.addView(content);
-        new AlertDialog.Builder(this).setTitle("学校登录").setView(view).setNegativeButton("取消",null)
+        track(new AlertDialog.Builder(this).setTitle("学校登录").setView(view).setNegativeButton("取消",null)
                 .setPositiveButton("前往登录",(d,b)->{
             afterLogin=next;
             startActivityForResult(new Intent(this,LoginActivity.class).putExtra("remember",remember.isChecked()),10);
-        }).show();
+        }).show());
     }
     @Override protected void onActivityResult(int req,int result,Intent data) {
         super.onActivityResult(req,result,data);
         if(req!=10)return;
-        Runnable next=afterLogin;afterLogin=null;
+        Runnable next=today().equals(base)?afterLogin:null;
+        afterLogin=null;
+        syncContext();
         if(result==RESULT_OK){records=null;expiryShown=false;}
         render();
         if(result==RESULT_OK && signed()){
@@ -435,6 +472,7 @@ public class MainActivity extends Activity {
     }
     <T> void network(String name,Callable<T> work, Consumer<T> done) {
         if(busy)return;
+        if(!today().equals(base)){syncContext();info("日期已变化","已切换到今天，请重新核对日期。");return;}
         busy=true;
         String revision=Session.revision(this);
         LinearLayout progress=row();
@@ -448,7 +486,12 @@ public class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(isFinishing() || isDestroyed())return;
                     wait.dismiss();busy=false;
-                    if(!revision.equals(Session.revision(this))){render();return;}
+                    if(!revision.equals(Session.revision(this))){syncContext();return;}
+                    if(!today().equals(base)){
+                        syncContext();
+                        info("日期已变化","请重新查询。若刚才提交了操作，请先核对学校预约记录。");return;
+                    }
+                    if(Session.expired(this)){showExpired();return;}
                     done.accept(result);
                 });
             }catch(Exception e){
@@ -456,7 +499,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(isFinishing() || isDestroyed())return;
                     wait.dismiss();busy=false;
-                    if(!revision.equals(Session.revision(this))){render();return;}
+                    if(!revision.equals(Session.revision(this))){syncContext();return;}
                     problem(e);
                 });
             }
@@ -496,6 +539,9 @@ public class MainActivity extends Activity {
         });
     }
     void bookNow(Library.Seat s,String date) {
+        if(!s.available || !signed() || !date.equals(day()) || !base.equals(today())){
+            info("请重新查询","座位、日期或登录状态已变化。");return;
+        }
         JSONObject p=bookPlan(date,"one",normalize(s.no));
         try{p.put("seatId",s.id).put("segment",s.segment);}catch(Exception e){problem(e);return;}
         confirm("确认预约 "+normalize(s.no)+" 号？",date+"\n"+room().title()+"\n学校首个开放时段。确认时会再查一次空位，座位或时段变化将停止。","提交预约",()->submit(p));
@@ -503,8 +549,8 @@ public class MainActivity extends Activity {
     void submit(JSONObject p) {
         network("正在复核并提交…",()->Actions.execute(getApplicationContext(),p),message->{
             records=null;page=1;render();
-            new AlertDialog.Builder(this).setTitle(message).setMessage("请刷新预约记录核对状态。需要自动签到或签退时，可在对应预约上设置。")
-                    .setPositiveButton("刷新记录",(d,b)->refresh(null)).setNegativeButton("稍后",null).show();
+            track(new AlertDialog.Builder(this).setTitle(message).setMessage("请刷新预约记录核对状态。需要自动签到或签退时，可在对应预约上设置。")
+                    .setPositiveButton("刷新记录",(d,b)->refresh(null)).setNegativeButton("稍后",null).show());
         });
     }
     void refresh(Runnable done) {
@@ -527,6 +573,7 @@ public class MainActivity extends Activity {
         return r.day.equals(day)?0:1;
     }
     void mine() {
+        lastPlans=summary();
         banner("曲阜师范大学图书馆","我的预约");
         if(!signed()) {
             LinearLayout p=card(body,16);
@@ -555,12 +602,13 @@ public class MainActivity extends Activity {
                 continue;
             }
             boolean in=r.pending();
+            JSONObject target=actionPlan(r,in);
             line(p,"预约编号  "+r.id,13,MUTED,false,5);
             if(currentDay.equals(r.day)){
                 String label=in?"签到":"签退";
                 add(p,btn("手动"+label+"  ·  "+r.no+" 号",true,()->confirm("确认给 "+r.no+" 号"+label+"？",
                     "日期　"+r.day+"\n房间　"+r.room+"\n座号　"+r.no+" 号\n预约编号　"+r.id+"\n\n"+
-                    (in?"请确认本人已到馆。原项目按账号签到，复核后只有这条预约符合条件时才会提交。":"签退会释放座位，确认已离开后再操作。"),"确认"+label,()->submit(actionPlan(r,in)))),FULL,WRAP,12,0);
+                    (in?"请确认本人已到馆。原项目按账号签到，复核后只有这条预约符合条件时才会提交。":"签退会释放座位，确认已离开后再操作。"),"确认"+label,()->submit(target))),FULL,WRAP,12,0);
             } else if(in) {
                 line(p,"到预约当天才可手动签到。",13,MUTED,false,8);
             }
@@ -590,7 +638,7 @@ public class MainActivity extends Activity {
     void pickTime(JSONObject p,LocalDate date,int hour,int minute) {
         LocalDateTime now=LocalDateTime.now(ZONE);
         LocalDateTime initial=date.atTime(hour,minute);
-        if(initial.isBefore(now.plusMinutes(1)))initial=now.plusMinutes(3);
+        if(!initial.isAfter(now))initial=now.withSecond(0).withNano(0).plusMinutes(1);
         if(!initial.toLocalDate().equals(date)){info("时间不足","这一天已没有足够时间，请检查预约日期。");return;}
         TimePickerDialog picker=new TimePickerDialog(this,(v,h,m)-> {
             long at=date.atTime(h,m).atZone(ZONE).toInstant().toEpochMilli();
@@ -598,7 +646,8 @@ public class MainActivity extends Activity {
             try {p.put("at",at);}catch(Exception e){problem(e);return;}
             String kind=p.optString("kind");
             JSONObject other=pending("in".equals(kind)?"out":"in");
-            if(!"book".equals(kind) && other!=null && other.optString("id").equals(p.optString("id"))
+            if(!"book".equals(kind) && other!=null && other.optString("day").equals(p.optString("day"))
+                    && other.optString("id").equals(p.optString("id"))
                     && ("in".equals(kind)?at>=other.optLong("at"):at<=other.optLong("at"))){
                 info("签到与签退时间冲突","签退必须晚于签到。");return;
             }

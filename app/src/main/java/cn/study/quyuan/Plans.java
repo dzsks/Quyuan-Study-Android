@@ -32,6 +32,7 @@ import java.util.regex.Pattern;
 /** One pending action per kind. A claimed action is never automatically retried. */
 final class Plans {
     private Plans() {}
+    static final String OPEN_TASKS = "cn.study.quyuan.OPEN_TASKS";
     private static final String[] KINDS = {"book", "in", "out"};
     private static final long MAX_DELAY = 90_000L;
     private static final String CHANNEL = "study_plans";
@@ -129,16 +130,21 @@ final class Plans {
             long late = System.currentTimeMillis() - p.optLong("at");
             if (late > MAX_DELAY || (rebooted && late >= 0)) {
                 finish(c, p, EXPIRED);
-            } else if (late < 0) {
-                try { arm(c, p); }
-                catch (RuntimeException failure) { finish(c, p, "闹钟恢复失败，请重新设置"); }
-            }
+            } else if (late < 0) rearm(c, p);
         }
     }
 
+    private static void rearm(Context c, JSONObject p) {
+        try { arm(c, p); }
+        catch (RuntimeException failure) { finish(c, p, "闹钟恢复失败，请重新设置"); }
+    }
+
     private static void disarm(Context c, JSONObject p) {
-        c.getSystemService(AlarmManager.class).cancel(alarm(c, p.optString("key")));
-        c.getSystemService(JobScheduler.class).cancel(number(p.optString("kind")));
+        // The stored task key was invalidated first. Cleanup must not mask a successful action.
+        try { c.getSystemService(AlarmManager.class).cancel(alarm(c, p.optString("key"))); }
+        catch (RuntimeException ignored) { }
+        try { c.getSystemService(JobScheduler.class).cancel(number(p.optString("kind"))); }
+        catch (RuntimeException ignored) { }
     }
 
     static synchronized void cancel(Context c, String key) {
@@ -153,9 +159,7 @@ final class Plans {
         toCancel.addAll(active.values());
         active.clear();
         prefs(c).edit().clear().apply();
-        for (JSONObject p : toCancel) {
-            try { disarm(c, p); } catch (RuntimeException ignored) { /* Task keys already invalidated. */ }
-        }
+        for (JSONObject p : toCancel) disarm(c, p);
         for (String kind : KINDS) {
             try { c.getSystemService(NotificationManager.class).cancel(number(kind)); }
             catch (RuntimeException ignored) { }
@@ -202,6 +206,7 @@ final class Plans {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "定时任务结果", NotificationManager.IMPORTANCE_DEFAULT));
             PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class)
+                    .setAction(OPEN_TASKS)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
             nm.notify(number(kind), new Notification.Builder(c, CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -215,7 +220,7 @@ final class Plans {
         for (JSONObject p : pending(c)) if (p.optString("key").equals(key)) {
             long late = System.currentTimeMillis() - p.optLong("at");
             if (late > MAX_DELAY) finish(c, p, EXPIRED);
-            else if (late < 0) arm(c, p);
+            else if (late < 0) rearm(c, p);
             else return p;
         }
         return null;

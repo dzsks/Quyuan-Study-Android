@@ -157,11 +157,20 @@ final class Library {
     }
 
     static Record parseRecord(JSONObject row, LocalDate today) {
+        String no=field(row,"no","seatNo","seat_no","name","seatName","seat_name");
+        if (conflictingNumber(no, field(row,"name"))) no="";
+        String status=field(row,"statusName","status_name","statusText","status_text");
+        String alternate=field(row,"status_name");
+        if (!alternate.isEmpty() && !alternate.equals(status)) status="";
         return new Record(field(row, "id", "recordId", "record_id", "reservationId", "reservation_id",
                 "bookId", "book_id", "bookingId", "booking_id"), recordDate(row, today),
                 field(row, "nameMerge", "name_merge", "area_name", "areaName", "roomName", "room_name"),
-                field(row, "name", "no", "seatNo", "seat_no", "seatName", "seat_name"),
-                field(row, "statusName", "status_name", "statusText", "status_text"));
+                no, status);
+    }
+
+    private static boolean conflictingNumber(String number, String name) {
+        return number.matches("[0-9]{1,3}") && name.matches("[0-9]{1,3}") &&
+                !Actions.normalize(number).equals(Actions.normalize(name));
     }
 
     // Read only a single page entry. Do not keep the response or repeat a failed write.
@@ -213,7 +222,7 @@ final class Library {
 
     private static float center(JSONObject row, String point, String size) {
         double start = row.optDouble(point, Double.NaN);
-        double length = row.optDouble(size, 0);
+        double length = row.has(size) ? row.optDouble(size, Double.NaN) : 0;
         double value = start + length / 2;
         return start >= 0 && length >= 0 && value <= 100 ? (float) value : Float.NaN;
     }
@@ -232,9 +241,14 @@ final class Library {
                 .put("segment", time.get("id")).put("startTime", start.isEmpty() ? "08:00" : start)
                 .put("endTime", end.isEmpty() ? "22:00" : end);
         JSONArray rows = post(token, "Seat/seat", request, false).optJSONArray("data");
+        return parseSeats(rows, area, field(time, "id"));
+    }
+
+    static List<Seat> parseSeats(JSONArray rows, String area, String segment) throws Exception {
         if (rows == null) throw new Exception(BAD_READ);
         List<Seat> seats = new ArrayList<>();
         Set<String> used = new HashSet<>();
+        Set<String> numbers = new HashSet<>();
         boolean hasStatus = false;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
@@ -245,9 +259,12 @@ final class Library {
             if (!status.isEmpty()) hasStatus = true;
             String id = field(row, "id");
             String no = field(row, "no", "name");
+            if (conflictingNumber(no,field(row,"name")) || (!no.isEmpty() && !numbers.add(Actions.normalize(no))))
+                throw new Exception("学校返回的座号有冲突，请刷新后核对。");
             if (!id.isEmpty() && !no.isEmpty()) {
                 if (!used.add(id)) throw new Exception("学校返回了重复的座位编号，请刷新后再选。");
-                seats.add(new Seat(id, no, field(time, "id"), "空闲".equals(status),
+                boolean available = "空闲".equals(status) && status.equals(field(row,"statusName","status_name"));
+                seats.add(new Seat(id, no, segment, available,
                         center(row, "point_x", "width"), center(row, "point_y", "height")));
             }
         }
@@ -323,15 +340,36 @@ final class Library {
         return fallback;
     }
 
+    private static boolean needsVerification(String code, String msg) {
+        return "10001".equals(code) || msg.contains("验证码") || msg.contains("核验")
+                || msg.contains("人脸识别") || msg.contains("额外验证") || msg.contains("完成验证")
+                || msg.contains("进行验证") || msg.contains("需要验证");
+    }
+
     static boolean loginExpired(String code, String message) {
-        if ("10001".equals(code)) return false;  // Extra verification is a separate state.
+        String msg = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("\\s+", "").replace("登陆","登录");
+        if (needsVerification(code, msg)) return false;
         if ("401".equals(code)) return true;
-        String msg = message.toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", "").replace("登陆","登录");
-        if (msg.contains("验证") || msg.contains("核验") || msg.contains("人脸识别")) return false;
-        return msg.contains("未登录") || msg.contains("请登录") || msg.contains("请先登录")
-                || msg.contains("重新登录")
-                || msg.matches(".*(登录|会话|令牌|凭证|token|session)(状态|信息|凭证)?(已|已经)?(失效|过期|无效|超时|expired|invalid).*")
-                || msg.contains("invalidtoken") || msg.contains("tokenhasexpired") || msg.contains("notloggedin");
+        if (msg.contains("无需重新登录") || msg.contains("不用重新登录") || msg.contains("不必重新登录"))
+            return false;
+        // A booking voucher can expire without affecting the account.
+        if (msg.matches(".*(登录|会话|令牌|token|session)(态|状态|信息|凭证)?(已|已经|has|is)?(失效|过期|无效|超时|expired|invalid).*")
+                || msg.contains("invalidtoken") || msg.contains("notloggedin")
+                || msg.contains("未登录") || msg.contains("没有登录"))
+            return true;
+        if (msg.contains("验证") || msg.contains("官网") || msg.contains("网站")) return false;
+        return msg.contains("请先登录") || msg.contains("重新登录") || msg.contains("请登录后")
+                || msg.matches(".*请登录[！!。.]?");
+    }
+
+    // The server may report an extra check in a 401/403 body. A bare 403 is inconclusive.
+    static void checkAuthResponse(JSONObject body, int http) throws Exception {
+        String code = field(body, "code");
+        String msg = field(body, "msg", "message");
+        if ((http != 200 || !"1".equals(code)) && needsVerification(code, msg))
+            throw new Exception("请在学校官方网页完成验证，再次登录后核对记录。");
+        if (http == 401 || loginExpired(code, msg)) throw new Expired();
     }
 
     private static JSONObject post(String token, String path, JSONObject data, boolean write) throws Exception {
@@ -360,22 +398,16 @@ final class Library {
                 out.write(bytes);
             }
             int status = connection.getResponseCode();
-            if (status == 401) throw new Expired();
             if (status >= 300 && status < 400) {
                 String location = connection.getHeaderField("Location");
                 if (location != null && location.matches("https://ids[.]qfnu[.]edu[.]cn(:443)?/authserver/login([?#].*)?"))
                     throw new Expired();
             }
-            if (status == 403) {
-                // A generic access denial does not prove that the session expired.
+            if (status == 401 || status == 403) {
                 try (InputStream error = connection.getErrorStream()) {
-                    if (error != null) {
-                        JSONObject denial = readBody(error);
-                        if ("10001".equals(field(denial, "code")))
-                            throw new Exception("请在学校官方网页完成验证，再次登录后核对记录。");
-                        if (loginExpired(field(denial, "code"), field(denial, "msg", "message"))) throw new Expired();
-                    }
+                    if (error != null) checkAuthResponse(readBody(error), status);
                 } catch (IOException | JSONException ignored) { }
+                if (status == 401) throw new Expired();
             }
             if (status < 200 || status >= 300) {
                 throw new Exception(write ? UNKNOWN : "学校服务响应异常（HTTP " + status + "），请稍后重试。");
@@ -392,8 +424,7 @@ final class Library {
         }
         String code = field(response, "code");
         String msg = field(response, "msg", "message");
-        if (loginExpired(code, msg)) throw new Expired();
-        if ("10001".equals(code)) throw new Exception("请在学校官方网页完成验证，再次登录后核对记录。");
+        checkAuthResponse(response, 200);
         if (response.has("code") && !"1".equals(code)) {
             if ("Seat/touch_qr_books".equals(path) && (msg.contains("不用重复签到") || msg.contains("无需重复签到"))) return response;
             throw new Exception(rejection(msg, write ? "学校未接受此次申请，请在官方系统核对。" : BAD_READ));
