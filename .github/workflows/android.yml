@@ -18,7 +18,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: 8a84d6f7ae16e1dae97079e3b3fa3148017fbacb
-          OLD: cbf4c109b7325bcc8ef9df39164f746b6a85510b
+          OLD: 8a84d6f7ae16e1dae97079e3b3fa3148017fbacb
         shell: bash
         run: |
           set -euo pipefail
@@ -28,7 +28,7 @@ jobs:
           test "$(gh api "$repo/git/ref/heads/codex/login-seat-map" --jq '.object.sha')" = "$GITHUB_SHA"
           gh api "$repo/git/matching-refs/tags/v1.1.0" | jq -e 'all(.[]; .ref != "refs/tags/v1.1.0")' >/dev/null
           gh api "$draft" > before.json
-          jq -e --arg old "$OLD" '.id==503430530 and .tag_name=="v1.1.0" and .draft==true and .prerelease==false and .assets==[] and .target_commitish==$old and .updated_at=="2026-12-30T04:37:46Z"' before.json >/dev/null
-          gh api "$draft" --method PATCH -f target_commitish="$CANDIDATE" > after.json
+          jq -e --arg old "$OLD" '.id==503430530 and .tag_name=="untagged-bf39a35b5a4f5626e4c7" and .draft==true and .prerelease==false and .assets==[] and .target_commitish==$old and .updated_at=="2026-12-30T05:06:57Z"' before.json >/dev/null
+          gh api "$draft" --method PATCH -f tag_name=v1.1.0 -F draft=true -f target_commitish="$CANDIDATE" > after.json
           jq -e --arg head "$CANDIDATE" --slurpfile before before.json '.id==503430530 and .tag_name=="v1.1.0" and .draft==true and .prerelease==false and .assets==[] and .target_commitish==$head and .body==$before[0].body and .name==$before[0].name' after.json >/dev/null
           echo "Verified unchanged, unpublished draft for $CANDIDATE"
