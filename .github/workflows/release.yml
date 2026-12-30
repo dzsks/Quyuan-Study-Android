@@ -168,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
+          if [[ -z "${KEYSTORE_B64:-}" || -z "${STORE_PASS:-}" || -z "${KEY_ALIAS:-}" || -z "${KEY_PASS:-}" ]]; then
             echo "::error::production 环境尚未配齐原签名库、别名和两个密码，已停止发布。"
             exit 1
           fi
@@ -265,7 +265,7 @@ jobs:
           cat > "$RUNNER_TEMP/guard.sh" <<'EOF'
           set -euo pipefail
           set +x
-          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
+          if [[ -z "${KEYSTORE_B64:-}" || -z "${STORE_PASS:-}" || -z "${KEY_ALIAS:-}" || -z "${KEY_PASS:-}" ]]; then
             echo "::error::production 环境尚未配齐原签名库、别名和两个密码，已停止发布。"
             exit 1
           fi
