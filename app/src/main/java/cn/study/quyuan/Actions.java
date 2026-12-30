@@ -135,8 +135,10 @@ final class Actions {
         Plans.requireActive(c,p);
         String result=in?Library.checkIn(token):Library.checkOut(token,p.getString("id"));
         if(!p.has("key")) {
+            // An old response must never cancel a new session's task for the same reservation.
             for(JSONObject scheduled:Plans.pending(c))
-                if(kind.equals(scheduled.optString("kind")) && p.getString("id").equals(scheduled.optString("id")) &&
+                if(p.optString("revision").equals(scheduled.optString("revision")) &&
+                        kind.equals(scheduled.optString("kind")) && p.getString("id").equals(scheduled.optString("id")) &&
                         day.equals(scheduled.optString("day"))) Plans.cancel(c,scheduled.optString("key"));
         }
         return result;
