@@ -142,7 +142,7 @@ final class StudyUI {
     }
 
     /** Miniature page previews. Split down the middle for the system option. */
-    static View preview(Context c,int mode) {
+    static View preview(Context c,int mode,Palette colors) {
         return new View(c) {
             final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
@@ -160,8 +160,9 @@ final class StudyUI {
                 p.setColor(night?0xff494949:0xffd0d0d0);c.drawRoundRect(2,1,70,51,9,9,p);
                 p.setColor(bg);c.drawRoundRect(3,2,69,50,8,8,p);
                 p.setColor(fg);c.drawRoundRect(10,9,32,13,2,2,p);c.drawCircle(59,11,2.4f,p);
-                p.setColor(mix(bg,fg,.14f));c.drawRoundRect(10,19,62,32,4,4,p);
-                p.setColor(fg);c.drawRoundRect(10,37,41,43,3,3,p);
+                int tint=colors.mono?fg:colors.fill;
+                p.setColor(mix(bg,tint,night?.20f:.33f));c.drawRoundRect(10,19,62,32,4,4,p);
+                p.setColor(tint);c.drawRoundRect(10,37,41,43,3,3,p);
                 p.setColor(mix(bg,fg,.26f));c.drawRoundRect(44,37,62,43,3,3,p);
             }
         };

@@ -1,32 +1,33 @@
 <resources>
+    <color name="launch_background">#ECF5FF</color>
     <style name="AppTheme" parent="StudyBase" />
     <style name="StudyBase" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F6F6F6</item>
+        <item name="android:statusBarColor">@color/launch_background</item>
         <item name="android:navigationBarColor">#141414</item>
-        <item name="android:windowBackground">#F6F6F6</item>
-        <item name="android:colorAccent">#181818</item>
+        <item name="android:windowBackground">@color/launch_background</item>
+        <item name="android:colorAccent">#205989</item>
         <item name="android:alertDialogTheme">@style/StudyDialog</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
     <style name="AppDark" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#101010</item>
-        <item name="android:navigationBarColor">#101010</item>
-        <item name="android:windowBackground">#101010</item>
-        <item name="android:colorAccent">#F6F6F6</item>
+        <item name="android:statusBarColor">#0D151F</item>
+        <item name="android:navigationBarColor">#0D151F</item>
+        <item name="android:windowBackground">#0D151F</item>
+        <item name="android:colorAccent">#A3D3FF</item>
         <item name="android:alertDialogTheme">@style/StudyDarkDialog</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
     <style name="StudyDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">#171717</item>
+        <item name="android:colorAccent">#205989</item>
         <item name="android:colorBackground">#FFFFFF</item>
         <item name="android:windowBackground">@drawable/dialog_surface</item>
         <item name="android:textColorPrimary">#151515</item>
         <item name="android:textColorSecondary">#575757</item>
     </style>
     <style name="StudyDarkDialog" parent="android:style/Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#F6F6F6</item>
+        <item name="android:colorAccent">#A3D3FF</item>
         <item name="android:colorBackground">#212121</item>
         <item name="android:windowBackground">@drawable/dialog_surface</item>
         <item name="android:textColorPrimary">#F6F6F6</item>

@@ -137,13 +137,13 @@ final class SeatMap {
             choose.accept(s.no);
         });
         action.setEnabled(false);
-        action.setAlpha(.45f);
+        action.setAlpha(.76f);
         Consumer<Spot> preview=s->{
             candidate[0]=s;
             String state=!s.enabled?"不可选":live?"空闲":"未查空闲";
             status.setText(s.no+" 号 · "+state+(s.power?" · 插座参考位":""));
             action.setEnabled(s.enabled);
-            action.setAlpha(s.enabled?1f:.45f);
+            action.setAlpha(s.enabled?1f:.76f);
             action.setText(!s.enabled?"不可选":live?"核对预约":"选用 "+s.no+" 号");
         };
         SeatMapView map=new SeatMapView(a,palette,points,live,focus,preview);

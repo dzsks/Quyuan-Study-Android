@@ -89,6 +89,16 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground=true;
+        if(palette.dynamic) {
+            // The system palette can change while the user is in the wallpaper picker.
+            Palette current=Palette.read(this);
+            if(current.accent!=palette.accent || current.fill!=palette.fill || current.dark!=palette.dark
+                    || current.dynamic!=palette.dynamic) {
+                dismissChoices();
+                if(seatDialog!=null)seatDialog.dismiss();
+                showPalette(current);
+            }
+        }
         syncContext();
         Plans.restore(this);
         if(page==2) render();
@@ -175,9 +185,9 @@ public class MainActivity extends Activity {
         return add(p,text(s,size,color,bold),FULL,WRAP,top,0);
     }
     TextView btn(String s,boolean filled,Runnable action) {
-        TextView v=text(s,15,filled?palette.onAccent:palette.accent,true);
+        TextView v=text(s,15,filled?palette.onFill:palette.accent,true);
         v.setPadding(dp(10),dp(10),dp(10),dp(10));v.setGravity(Gravity.CENTER);v.setMinHeight(dp(50));
-        hit(v,filled?palette.accent:palette.surface,18,filled?0:palette.line,action);
+        hit(v,filled?palette.fill:palette.surface,18,filled?0:palette.line,action);
         return v;
     }
     void rule(LinearLayout p,int top){View v=new View(this);v.setBackgroundColor(palette.line);add(p,v,FULL,1,top,0);}
@@ -261,9 +271,12 @@ public class MainActivity extends Activity {
         }
     }
     void applyPalette(Palette next) {
+        next.save(this);
+        showPalette(next);
+    }
+    private void showPalette(Palette next) {
         boolean changeMode=palette.dark!=next.dark;
         palette=next;
-        next.save(this);
         if(changeMode)setTheme(palette.style());
         palette.bars(getWindow());
         render();
@@ -322,11 +335,11 @@ public class MainActivity extends Activity {
             if(i>0)gap(dates,4);
             String format=getResources().getConfiguration().fontScale>1.2f?"MM.dd":"MM.dd  E";
             String ds=base.plusDays(i).format(DateTimeFormatter.ofPattern(format,Locale.CHINA));
-            TextView day=text((i==0?"今天   ":"明天   ")+ds,14,offset==i?palette.onAccent:palette.ink,offset==i);
+            TextView day=text((i==0?"今天   ":"明天   ")+ds,14,offset==i?palette.onFill:palette.ink,offset==i);
             day.setGravity(Gravity.CENTER);
             day.setMinHeight(dp(48));
             day.setSelected(offset==i);
-            hit(day,offset==i?palette.accent:0,18,0,()->{if(offset!=j){offset=j;render();}});
+            hit(day,offset==i?palette.fill:0,18,0,()->{if(offset!=j){offset=j;render();}});
             add(dates,day,0,WRAP,0,1);
             if(offset==i && previousPage==0 && previousDay!=offset)StudyUI.enter(day,dp(i==1?-16:16),0);
         }
@@ -393,11 +406,11 @@ public class MainActivity extends Activity {
     }
     private void homeAction(LinearLayout parent,String title,int shape,boolean primary,Runnable action){
         LinearLayout button=add(parent,row(),0,WRAP,0,primary?1.5f:1);
-        int color=primary?palette.onAccent:palette.ink;
+        int color=primary?palette.onFill:palette.ink;
         button.setMinimumHeight(dp(54));
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(6),dp(9),dp(6),dp(9));
-        hit(button,primary?palette.accent:palette.surface,19,primary?0:palette.line,action);
+        hit(button,primary?palette.fill:palette.surface,19,primary?0:palette.line,action);
         if(getResources().getConfiguration().screenWidthDp>=350 && getResources().getConfiguration().fontScale<=1.1f) {
             add(button,StudyUI.icon(this,shape,color),19,19,0,0);
             gap(button,7);
